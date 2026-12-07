@@ -12,7 +12,8 @@ const MODAL_ROWS = 20
 // AskUserQuestion が 1 回で受け付ける質問数の上限
 const ASK_BATCH_SIZE = 4
 
-// 登録名と、tool.run の matcher。mod 自身が登録した tool は型の tool 名一覧に載らないため正規表現で当てる
+// 登録名と、tool.call の matcher。mod 自身が登録した tool は型の tool 名一覧に載らないため正規表現で当てる
+// tool.run は許可判定の後に発火して毎回プロンプトが出るので、許可判定より前の tool.call で答える
 const TOOL = {
   add: { name: 'add', matcher: /^mcp__pending-board__add$/ },
   resolve: { name: 'resolve', matcher: /^mcp__pending-board__resolve$/ },
@@ -98,7 +99,7 @@ export const register: Register = (on, options) => {
   })
 
   // tool の引数は e に展開されて届く（schema で検証済み）
-  on('tool.run', { tool: TOOL.add.matcher }, async ($, e) => {
+  on('tool.call', { tool: TOOL.add.matcher }, async ($, e) => {
     const { kind, title, detail } = e as unknown as AddInput
     const item = await addItem($, { kind, title, detail })
 
@@ -106,7 +107,7 @@ export const register: Register = (on, options) => {
   })
 
   // ユーザーがパネルで先に解決していた項目は deny にせず、その旨を返して Claude の再試行を止める
-  on('tool.run', { tool: TOOL.resolve.matcher }, async ($, e) => {
+  on('tool.call', { tool: TOOL.resolve.matcher }, async ($, e) => {
     const { id, resolution } = e as unknown as ResolveInput
     const outcome = await resolveItem($, id, { resolution, by: 'model' })
 
@@ -120,7 +121,7 @@ export const register: Register = (on, options) => {
     }
   })
 
-  on('tool.run', { tool: TOOL.list.matcher }, async $ => {
+  on('tool.call', { tool: TOOL.list.matcher }, async $ => {
     return { result: formatList(await read($, items)) }
   })
 
