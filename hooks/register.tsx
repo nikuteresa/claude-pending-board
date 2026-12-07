@@ -13,7 +13,6 @@ const MODAL_ROWS = 20
 const ASK_BATCH_SIZE = 4
 
 // 登録名と、tool.call の matcher。mod 自身が登録した tool は型の tool 名一覧に載らないため正規表現で当てる
-// tool.run は許可判定の後に発火して毎回プロンプトが出るので、許可判定より前の tool.call で答える
 const TOOL = {
   add: { name: 'add', matcher: /^mcp__pending-board__add$/ },
   resolve: { name: 'resolve', matcher: /^mcp__pending-board__resolve$/ },
@@ -46,6 +45,19 @@ type Engine = Parameters<Hook<'session.start'>>[0]
 
 type AddInput = { kind: ItemKind; title: string; detail?: string }
 type ResolveInput = { id: string; resolution?: string }
+type ToolArgs = Record<string, unknown>
+
+const ITEM_KINDS = ['decision', 'info'] as const satisfies readonly ItemKind[]
+const isItemKind = (value: unknown): value is ItemKind => ITEM_KINDS.some(kind => kind === value)
+const isOptionalString = (value: unknown): value is string | undefined =>
+  value === undefined || typeof value === 'string'
+
+// tool.call には schema で検証される前の引数が届くので、ここで形を確かめる。合わなければ undefined
+const parseAddInput = ({ kind, title, detail }: ToolArgs): AddInput | undefined =>
+  isItemKind(kind) && typeof title === 'string' && isOptionalString(detail) ? { kind, title, detail } : undefined
+
+const parseResolveInput = ({ id, resolution }: ToolArgs): ResolveInput | undefined =>
+  typeof id === 'string' && isOptionalString(resolution) ? { id, resolution } : undefined
 type ResolveOutcome = { kind: 'resolved' } | { kind: 'alreadyResolved'; item: Item } | { kind: 'notFound' }
 
 export const register: Register = (on, options) => {
@@ -64,7 +76,7 @@ export const register: Register = (on, options) => {
       inputSchema: {
         type: 'object',
         properties: {
-          kind: { type: 'string', enum: ['decision', 'info'] },
+          kind: { type: 'string', enum: [...ITEM_KINDS] },
           title: { type: 'string', description: t['tool.addTitle'] },
           detail: { type: 'string', description: t['tool.addDetail'] },
         },
@@ -98,17 +110,24 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // tool の引数は e に展開されて届く（schema で検証済み）
+  // 許可判定は tool.call の next の中で走るので、next を呼ばずに答えてプロンプトを出さない（tool.run は許可判定の後）
+  // その分 PreToolUse や ask ルールも通らないが、どの tool もボードの state を読み書きするだけなので構わない
+  // tool の引数は e に展開されて届く
   on('tool.call', { tool: TOOL.add.matcher }, async ($, e) => {
-    const { kind, title, detail } = e as unknown as AddInput
-    const item = await addItem($, { kind, title, detail })
+    const input = parseAddInput(e as unknown as ToolArgs)
+    if (!input) return { deny: 'invalid arguments: kind must be "decision" or "info", and title a string' }
+
+    const item = await addItem($, input)
 
     return { result: `added ${item.id}` }
   })
 
   // ユーザーがパネルで先に解決していた項目は deny にせず、その旨を返して Claude の再試行を止める
   on('tool.call', { tool: TOOL.resolve.matcher }, async ($, e) => {
-    const { id, resolution } = e as unknown as ResolveInput
+    const input = parseResolveInput(e as unknown as ToolArgs)
+    if (!input) return { deny: 'invalid arguments: id must be a string like "#3"' }
+
+    const { id, resolution } = input
     const outcome = await resolveItem($, id, { resolution, by: 'model' })
 
     switch (outcome.kind) {

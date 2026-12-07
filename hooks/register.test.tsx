@@ -346,6 +346,20 @@ test('the resolve tool on an item the user already resolved says so instead of d
   expect(listed.result).toBe('#1 [resolved by user] [decision] ブランチ名')
 })
 
+// tool.call には schema で検証される前の引数が届くので、形の合わない引数は保存せずに断る
+test('the tools deny arguments that do not fit their schema', async ($, on) => {
+  standInForEngine(on)
+
+  const added = await $.tool.call({ tool: 'mcp__pending-board__add', kind: 'foo', title: 'bad kind' } as any)
+  expect(added.deny).toBe('invalid arguments: kind must be "decision" or "info", and title a string')
+
+  const resolved = await $.tool.call({ tool: 'mcp__pending-board__resolve', id: 3 } as any)
+  expect(resolved.deny).toBe('invalid arguments: id must be a string like "#3"')
+
+  const listed = await listByClaude($)
+  expect(listed.result).toBe('(empty)')
+})
+
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`an English language setting shows the board in English (${surface})`, async ($, on) => {
     standInForEngine(on, { language: 'english' })
