@@ -20,8 +20,11 @@ Claude manages the board by itself with `mcp__pending-board__add` / `resolve` / 
 ## Install
 
 ```
-/plugin install pending-board --marketplace nikuteresa/claude-pending-board
+/plugin marketplace add nikuteresa/claude-pending-board
+/plugin install pending-board@pending-board
 ```
+
+Marketplaces you add yourself do not update automatically. To get new versions automatically, open `/plugin`, go to the Marketplaces tab, select `pending-board` and turn on auto-update. Without it, update by hand with `claude plugin marketplace update pending-board` and `claude plugin update pending-board@pending-board`.
 
 ## Language
 

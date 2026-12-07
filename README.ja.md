@@ -20,8 +20,11 @@ Claude Code の mod です。会話中に出た「ユーザーに決めてほし
 ## Install
 
 ```
-/plugin install pending-board --marketplace nikuteresa/claude-pending-board
+/plugin marketplace add nikuteresa/claude-pending-board
+/plugin install pending-board@pending-board
 ```
+
+自分で追加したマーケットプレイスは自動では更新されません。新しい版を自動で受け取るには、`/plugin` の Marketplaces タブで `pending-board` を選び、auto-update を有効にしてください。有効にしない場合は、`claude plugin marketplace update pending-board` と `claude plugin update pending-board@pending-board` で手動で更新してください。
 
 ## 言語
 
