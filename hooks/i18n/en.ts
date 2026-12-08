@@ -17,21 +17,26 @@ export const en = {
   'pane.discuss': 'Discuss',
   'pane.resolve': 'Mark resolved',
   'pane.resolvedByUser': '[resolved by user]',
+  'pane.chosenByUser': '[chosen by user]',
 
   'command.description': 'Open the Pending board',
   'command.opened': 'Opened the Pending board.',
-  'command.argsIgnored': 'Arguments are ignored: Claude adds and resolves items, and you can mark one resolved in the panel.',
+  'command.argsIgnored': 'Arguments are ignored: Claude adds and resolves items, and you can choose an option or mark one resolved in the panel.',
 
   'tool.addDescription': [
     'Add an item to the Pending board panel shown beside the user, and return its id. Use it proactively:',
     '- When a question comes up that the user has to decide, add it with kind: "decision" at the same time as asking in the conversation. Always add one when your reply ends with a question ("Should I…?", "Which one…?").',
     '- Add important information that must not get lost later (constraints, assumptions, caveats, the user\'s policies) with kind: "info". When your reply says "unverified", "expected", "note", "important" or "can\'t say for sure", add that content.',
+    '- When a decision has options, put them in options (set isRecommended: true on the one you recommend) and keep only the background in detail. The user answers by pressing an option in the panel.',
     '- One item, one question. Do not mix several questions into one item; if they are mixed, add them again separately (resolving one would otherwise close the other too).',
     '- Do not add the same question twice. If you do not know the id, check with list.',
     '- The panel serves as the list, so there is no need to repeat open items at the end of the conversation.',
   ].join('\n'),
   'tool.addTitle': 'The point, in one line',
-  'tool.addDetail': 'Background, options, etc. (optional)',
+  'tool.addDetail': 'Background, etc. (optional)',
+  'tool.addOptions': 'Choices for a decision. The user answers by pressing one in the panel (optional)',
+  'tool.addOptionLabel': 'What the choice says. It is recorded as the resolution when chosen',
+  'tool.addOptionRecommended': 'true for the choice you recommend',
   'tool.resolveDescription': [
     'Move a Pending board item to resolved.',
     '- When the user answers a decision, resolve it with the decision in resolution.',
@@ -45,10 +50,12 @@ export const en = {
   'note.mention': (formatted: string) => `Pending board item: ${formatted}`,
   'note.manualResolution': (formatted: string) =>
     `Pending board: the user marked this item as resolved by hand in the panel (no decision recorded). Treat it as closed and do not resolve it again: ${formatted}`,
+  'note.userChoice': (choice: string, formatted: string) =>
+    `Pending board: the user chose the option "${choice}" in the panel and resolved this item. Proceed with that decision and do not resolve it again: ${formatted}`,
   'ask.request': (ids: string, batchSize: number) =>
     `Ask me about the pending decisions ${ids} on the Pending board with AskUserQuestion ` +
     `(up to ${batchSize} per call, with options drawn from the conversation). ` +
-    'Resolve each answered item with its resolution.',
+    'If an item has options, use them as the choices. Resolve each answered item with its resolution.',
 
   'discuss.reference': (item: Item) => `About ${item.id} "${item.title}": `,
   'discuss.copied': (id: string) => `Copied a reference to ${id}`,

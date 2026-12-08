@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Hook, Register, RenderSurface } from 'claude-code'
 
-import type { Item, ItemKind, ResolvedBy, Tab } from '../types'
+import type { Item, ItemKind, ItemOption, ResolvedBy, Tab } from '../types'
 import { MESSAGES, localeFromLanguage, parseLocaleSetting } from './i18n/index'
 import type { Locale, LocaleSetting, Messages } from './i18n/index'
 
@@ -20,7 +20,7 @@ const TOOL = {
 } as const
 
 // Item のフィールドを変えたら shape のタグを上げる。古い形で保存された値を初期値として読み捨てるため。
-// resolvedBy は省略可能なフィールドなので、items-1 で保存された値もそのまま読める
+// resolvedBy と options は省略可能なフィールドなので、items-1 で保存された値もそのまま読める
 const items = atom({ plugin: 'pending-board', key: 'items' } as const, [] as Item[], {
   shape: 'items-1',
 })
@@ -43,7 +43,7 @@ const STYLE = {
 // hook が受け取る $ の型。どの event でも同じ engine interface なので session.start から取る
 type Engine = Parameters<Hook<'session.start'>>[0]
 
-type AddInput = { kind: ItemKind; title: string; detail?: string }
+type AddInput = { kind: ItemKind; title: string; detail?: string; options?: ItemOption[] }
 type ResolveInput = { id: string; resolution?: string }
 type ToolArgs = Record<string, unknown>
 
@@ -52,9 +52,19 @@ const isItemKind = (value: unknown): value is ItemKind => ITEM_KINDS.some(kind =
 const isOptionalString = (value: unknown): value is string | undefined =>
   value === undefined || typeof value === 'string'
 
+const isItemOption = (value: unknown): value is ItemOption => {
+  if (typeof value !== 'object' || value === null) return false
+  const { label, isRecommended } = value as ToolArgs
+  return typeof label === 'string' && (isRecommended === undefined || typeof isRecommended === 'boolean')
+}
+const isOptionalOptions = (value: unknown): value is ItemOption[] | undefined =>
+  value === undefined || (Array.isArray(value) && value.every(isItemOption))
+
 // tool.call には schema で検証される前の引数が届くので、ここで形を確かめる。合わなければ undefined
-const parseAddInput = ({ kind, title, detail }: ToolArgs): AddInput | undefined =>
-  isItemKind(kind) && typeof title === 'string' && isOptionalString(detail) ? { kind, title, detail } : undefined
+const parseAddInput = ({ kind, title, detail, options }: ToolArgs): AddInput | undefined =>
+  isItemKind(kind) && typeof title === 'string' && isOptionalString(detail) && isOptionalOptions(options)
+    ? { kind, title, detail, options }
+    : undefined
 
 const parseResolveInput = ({ id, resolution }: ToolArgs): ResolveInput | undefined =>
   typeof id === 'string' && isOptionalString(resolution) ? { id, resolution } : undefined
@@ -79,6 +89,18 @@ export const register: Register = (on, options) => {
           kind: { type: 'string', enum: [...ITEM_KINDS] },
           title: { type: 'string', description: t['tool.addTitle'] },
           detail: { type: 'string', description: t['tool.addDetail'] },
+          options: {
+            type: 'array',
+            description: t['tool.addOptions'],
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string', description: t['tool.addOptionLabel'] },
+                isRecommended: { type: 'boolean', description: t['tool.addOptionRecommended'] },
+              },
+              required: ['label'],
+            },
+          },
         },
         required: ['kind', 'title'],
       },
@@ -115,7 +137,7 @@ export const register: Register = (on, options) => {
   // tool の引数は e に展開されて届く
   on('tool.call', { tool: TOOL.add.matcher }, async ($, e) => {
     const input = parseAddInput(e as unknown as ToolArgs)
-    if (!input) return { deny: 'invalid arguments: kind must be "decision" or "info", and title a string' }
+    if (!input) return { deny: 'invalid arguments: kind must be "decision" or "info", title a string, and options an array of { label: string, isRecommended?: boolean }' }
 
     const item = await addItem($, input)
 
@@ -164,7 +186,7 @@ export const register: Register = (on, options) => {
 
     const t = await messagesFor($, localeSetting)
     const notes = [
-      ...manuallyResolved.map(item => t['note.manualResolution'](formatItem(item))),
+      ...manuallyResolved.map(item => manualResolutionNote(t, item)),
       ...mentioned.map(item => t['note.mention'](formatItem(item))),
     ]
 
@@ -289,21 +311,13 @@ export const register: Register = (on, options) => {
                 </Text>
               )}
               {!isResolved && (
-                <Box>
-                  <Button
-                    key={`discuss-${item.id}`}
-                    label={t['pane.discuss']}
-                    plain
-                    onPress={() => discussItem($, t, item, e.surface)}
-                  />
-                  <Text dimColor>  ·  </Text>
-                  <Button
-                    key={`resolve-${item.id}`}
-                    label={t['pane.resolve']}
-                    plain
-                    onPress={() => resolveByHand($, item.id)}
-                  />
-                </Box>
+                renderItemActions({
+                  ui: { Box, Button, Text },
+                  t,
+                  item,
+                  onDiscuss: () => discussItem($, t, item, e.surface),
+                  onResolve: resolution => resolveByHand($, item.id, resolution),
+                })
               )}
             </Box>
           )
@@ -312,6 +326,56 @@ export const register: Register = (on, options) => {
     )
   })
 }
+
+type ItemActionsProps = {
+  ui: Pick<ReturnType<Engine['ui']['resolve']>, 'Box' | 'Button' | 'Text'>
+  t: Messages
+  item: Item
+  onDiscuss: () => void
+  /** 選択肢を押したときはその label、「解決にする」のときは引数なしで呼ぶ */
+  onResolve: (resolution?: string) => void
+}
+
+// 未解決の項目の操作行。選択肢があればそれを押して答え、無ければ「解決にする」で閉じる
+// $ は引数に渡せないので、$ を使う操作は呼び出し側がコールバックにして渡す
+function renderItemActions({ ui: { Box, Button, Text }, t, item, onDiscuss, onResolve }: ItemActionsProps) {
+  const options = item.options ?? []
+  const discuss = <Button key={`discuss-${item.id}`} label={t['pane.discuss']} plain onPress={onDiscuss} />
+
+  if (options.length === 0) {
+    return (
+      <Box>
+        {discuss}
+        <Text dimColor>  ·  </Text>
+        <Button
+          key={`resolve-${item.id}`}
+          label={t['pane.resolve']}
+          plain
+          onPress={() => onResolve()}
+        />
+      </Box>
+    )
+  }
+
+  return (
+    <Box>
+      {options.map((option, index) => (
+        <Box key={`choose-${item.id}-${index}`} marginRight={1}>
+          <Button
+            key={`choose-${item.id}-${index}`}
+            label={optionLabel(option)}
+            variant={option.isRecommended ? 'primary' : 'secondary'}
+            onPress={() => onResolve(option.label)}
+          />
+        </Box>
+      ))}
+      {discuss}
+    </Box>
+  )
+}
+
+// 推奨の選択肢には ★ を付ける
+const optionLabel = ({ label, isRecommended }: ItemOption) => (isRecommended ? `★ ${label}` : label)
 
 async function detectLocale($: Engine, setting: LocaleSetting): Promise<Locale> {
   if (setting !== 'auto') return setting
@@ -396,6 +460,8 @@ async function addItem($: Engine, input: AddInput): Promise<Item> {
       kind: input.kind,
       title: input.title,
       detail: input.detail,
+      // 空配列は「選択肢なし」と同じ扱いなので保存しない
+      options: input.options?.length ? input.options : undefined,
       status: 'pending',
       createdAt: now,
     }
@@ -433,8 +499,9 @@ async function resolveItem(
 }
 
 // パネルのボタンでの解決は Claude の目に入らないので、次の送信で伝えるまで印を付けておく
-async function resolveByHand($: Engine, id: string) {
-  const outcome = await resolveItem($, id, { by: 'user' })
+// resolution があるのは選択肢を押したとき。「解決にする」では決定内容を記録しない
+async function resolveByHand($: Engine, id: string, resolution?: string) {
+  const outcome = await resolveItem($, id, { resolution, by: 'user' })
   if (outcome.kind !== 'resolved') return
 
   await update($, items, list => list.map(item => (item.id === id ? { ...item, isUnreported: true } : item)))
@@ -462,10 +529,16 @@ function sortForTab(list: readonly Item[], current: Tab): Item[] {
   return [...list].sort((a, b) => decisionsFirst(a) - decisionsFirst(b) || a.createdAt - b.createdAt)
 }
 
-// 解決済みの欄に出す文: ユーザーが解決したならその印だけ、Claude が解決したなら決定内容
+// 次の送信で Claude に伝える手動解決の注記。選択肢を選んだなら、その決定内容も添える
+function manualResolutionNote(t: Messages, item: Item): string {
+  const formatted = formatItem(item)
+  return item.resolution ? t['note.userChoice'](item.resolution, formatted) : t['note.manualResolution'](formatted)
+}
+
+// 解決済みの欄に出す文: ユーザーが選択肢で解決したなら決定内容と印、「解決にする」ならその印だけ、Claude が解決したなら決定内容
 function resolutionLine(item: Item, t: Messages): string {
-  if (item.resolvedBy === 'user') return t['pane.resolvedByUser']
-  return item.resolution ?? ''
+  if (item.resolvedBy !== 'user') return item.resolution ?? ''
+  return item.resolution ? `${item.resolution} ${t['pane.chosenByUser']}` : t['pane.resolvedByUser']
 }
 
 // Claude 向けの行。locale に関わらず同じ形にして、list と #n の注記で読み方を揃える
@@ -473,9 +546,13 @@ function formatItem(item: Item): string {
   const status = item.resolvedBy === 'user' ? `${item.status} by user` : item.status
   const head = `${item.id} [${status}] [${item.kind}] ${item.title}`
   const detail = item.detail ? ` / ${item.detail}` : ''
+  const options = item.options?.length ? ` options: ${item.options.map(formatOption).join(' | ')}` : ''
   const resolution = item.resolution ? ` → ${item.resolution}` : ''
-  return head + detail + resolution
+  return head + detail + options + resolution
 }
+
+// 推奨の選択肢には * を付ける
+const formatOption = ({ label, isRecommended }: ItemOption) => (isRecommended ? `${label}*` : label)
 
 function formatList(list: readonly Item[]): string {
   if (list.length === 0) return '(empty)'

@@ -16,21 +16,26 @@ export const ja: Messages = {
   'pane.discuss': '議論する',
   'pane.resolve': '解決にする',
   'pane.resolvedByUser': '[ユーザーが解決]',
+  'pane.chosenByUser': '[ユーザーが選択]',
 
   'command.description': 'Pending board を開く',
   'command.opened': 'Pending board を開きました。',
-  'command.argsIgnored': '引数は使いません。項目の追加と解決は Claude が行い、パネルからも解決にできます。',
+  'command.argsIgnored': '引数は使いません。項目の追加と解決は Claude が行い、パネルからも選択・解決できます。',
 
   'tool.addDescription': [
     'ユーザーの横にある Pending board パネルに項目を追加し、id を返す。積極的に使うこと:',
     '- ユーザーに判断を委ねる論点が出たら、会話で尋ねるのと同時に kind: "decision" で add する。返答を問い（「〜しますか？」「どちらにします？」）で終えるときは必ず add する。',
     '- 後で流れると困る重要情報（制約、前提、注意点、ユーザーの方針）は kind: "info" で add する。返答に「未確認」「見込み」「注意」「大事」「断言できない」と書いたら、その内容を add する。',
+    '- decision に選択肢があるときは options に入れ（推奨には isRecommended: true を付ける）、detail には背景だけ書く。ユーザーはパネルで選択肢を押して答える。',
     '- 1 項目 1 論点。複数の論点を 1 件に混ぜない。混ざっていたら分けて add し直す（片方の解決で項目ごと閉じると、もう片方が消えるため）。',
     '- 同じ論点を重複して add しない。id が分からなければ list で確かめる。',
     '- パネルが一覧の役を担うので、会話の最後に未決事項を列挙し直す必要はない。',
   ].join('\n'),
   'tool.addTitle': '一行で要点',
-  'tool.addDetail': '背景・選択肢など（任意）',
+  'tool.addDetail': '背景など（任意）',
+  'tool.addOptions': 'decision の選択肢。ユーザーがパネルで押して答える（任意）',
+  'tool.addOptionLabel': '選択肢の文言。選ばれたとき、そのまま決定内容として記録される',
+  'tool.addOptionRecommended': '推奨する選択肢なら true',
   'tool.resolveDescription': [
     'Pending board の項目を resolved に移す。',
     '- ユーザーが decision に答えたら、決定内容を resolution に入れて resolve する。',
@@ -43,8 +48,10 @@ export const ja: Messages = {
   'note.mention': formatted => `Pending board の項目: ${formatted}`,
   'note.manualResolution': formatted =>
     `Pending board: ユーザーがパネルで手動で解決済みにした（決定内容の記録なし）。閉じたものとして扱い、resolve し直さないこと: ${formatted}`,
+  'note.userChoice': (choice, formatted) =>
+    `Pending board: ユーザーがパネルで選択肢「${choice}」を選んで解決した。この決定に沿って進め、resolve し直さないこと: ${formatted}`,
   'ask.request': (ids, batchSize) =>
-    `Pending board の決定待ち ${ids} を AskUserQuestion で質問して（1 回 ${batchSize} 件まで、選択肢は会話の文脈から作る）。` +
+    `Pending board の決定待ち ${ids} を AskUserQuestion で質問して（1 回 ${batchSize} 件まで、選択肢は項目に options があればそれを使い、無ければ会話の文脈から作る）。` +
     '答えが出た項目は resolution を付けて resolve して。',
 
   'discuss.reference': item => `${item.id}「${item.title}」について、`,
