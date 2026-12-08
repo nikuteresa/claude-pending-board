@@ -54,8 +54,8 @@ export const en = {
     `Pending board: the user chose the option "${choice}" in the panel and resolved this item. Proceed with that decision and do not resolve it again: ${formatted}`,
   'ask.request': (ids: string, batchSize: number) =>
     `Ask me about the pending decisions ${ids} on the Pending board with AskUserQuestion ` +
-    `(up to ${batchSize} per call, with options drawn from the conversation). ` +
-    'If an item has options, use them as the choices. Resolve each answered item with its resolution.',
+    `(up to ${batchSize} per call; use an item's options as the choices if it has them, otherwise draw them from the conversation). ` +
+    'Resolve each answered item with its resolution.',
 
   'discuss.reference': (item: Item) => `About ${item.id} "${item.title}": `,
   'discuss.copied': (id: string) => `Copied a reference to ${id}`,

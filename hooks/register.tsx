@@ -59,17 +59,25 @@ const isOptionalBoolean = (value: unknown): value is boolean | undefined =>
 const isItemOption = (value: unknown): value is ItemOption => {
   if (typeof value !== 'object' || value === null) return false
   const { label, isRecommended } = value as ToolArgs
-  return typeof label === 'string' && isOptionalBoolean(isRecommended)
+  return typeof label === 'string' && label.trim() !== '' && isOptionalBoolean(isRecommended)
 }
 const isOptionalOptions = (value: unknown): value is ItemOption[] | undefined =>
   value === undefined || (Array.isArray(value) && value.every(isItemOption))
 
 // tool.call には schema で検証される前の引数が届くので、ここで形を確かめる。合わなければ undefined
 // 空の options は「選択肢なし」と同じなので undefined にそろえ、読む側は options の有無だけを見ればよくする
+// 選択肢は知っているフィールドだけに作り直し、余分なフィールドを保存しない
 const parseAddInput = ({ kind, title, detail, options }: ToolArgs): AddInput | undefined =>
   isItemKind(kind) && typeof title === 'string' && isOptionalString(detail) && isOptionalOptions(options)
-    ? { kind, title, detail, options: options?.length ? options : undefined }
+    ? {
+        kind,
+        title,
+        detail,
+        options: options?.length ? options.map(({ label, isRecommended }) => ({ label, isRecommended })) : undefined,
+      }
     : undefined
+const ADD_DENY =
+  'invalid arguments: kind must be "decision" or "info", title a string, and options an array of { label: string, isRecommended?: boolean } with a non-empty label'
 
 const parseResolveInput = ({ id, resolution }: ToolArgs): ResolveInput | undefined =>
   typeof id === 'string' && isOptionalString(resolution) ? { id, resolution } : undefined
@@ -142,7 +150,7 @@ export const register: Register = (on, options) => {
   // tool の引数は e に展開されて届く
   on('tool.call', { tool: TOOL.add.matcher }, async ($, e) => {
     const input = parseAddInput(e as unknown as ToolArgs)
-    if (!input) return { deny: 'invalid arguments: kind must be "decision" or "info", title a string, and options an array of { label: string, isRecommended?: boolean }' }
+    if (!input) return { deny: ADD_DENY }
 
     const item = await addItem($, input)
 
@@ -342,7 +350,7 @@ type ItemActionsProps = {
 }
 
 // 未解決の項目の操作行。選択肢があればそれを押して答え、無ければ「解決にする」で閉じる
-// $ は引数に渡せないので、$ を使う操作は呼び出し側がコールバックにして渡す
+// $ は props やオブジェクトに入れられないので、$ を使う操作は呼び出し側がコールバックにして渡す
 function renderItemActions({ ui: { Box, Button, Text }, t, item, onDiscuss, onResolve }: ItemActionsProps) {
   const discuss = <Button key={`discuss-${item.id}`} label={t['pane.discuss']} plain onPress={onDiscuss} />
 
@@ -363,7 +371,7 @@ function renderItemActions({ ui: { Box, Button, Text }, t, item, onDiscuss, onRe
 
   // 答えになる選択肢を先に並べ、「議論する」は最後に置く
   return (
-    <Box gap={1}>
+    <Box gap={1} flexWrap="wrap">
       {item.options.map((option, index) => (
         <Button
           key={`choose-${item.id}-${index}`}

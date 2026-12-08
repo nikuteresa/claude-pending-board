@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
+import type { Item } from '../types'
 import { localeFromLanguage } from './i18n/index'
 
 const PANE = {
@@ -351,7 +352,7 @@ test('the resolve tool on an item the user already resolved says so instead of d
 })
 
 const ADD_DENY =
-  'invalid arguments: kind must be "decision" or "info", title a string, and options an array of { label: string, isRecommended?: boolean }'
+  'invalid arguments: kind must be "decision" or "info", title a string, and options an array of { label: string, isRecommended?: boolean } with a non-empty label'
 
 // tool.call には schema で検証される前の引数が届くので、形の合わない引数は保存せずに断る
 test('the tools deny arguments that do not fit their schema', async ($, on) => {
@@ -367,6 +368,14 @@ test('the tools deny arguments that do not fit their schema', async ($, on) => {
     options: [{ label: 3 }],
   } as any)
   expect(badOptions.deny).toBe(ADD_DENY)
+
+  const emptyLabel = await $.tool.call({
+    tool: 'mcp__pending-board__add',
+    kind: 'decision',
+    title: 'empty label',
+    options: [{ label: ' ' }],
+  } as any)
+  expect(emptyLabel.deny).toBe(ADD_DENY)
 
   const resolved = await $.tool.call({ tool: 'mcp__pending-board__resolve', id: 3 } as any)
   expect(resolved.deny).toBe('invalid arguments: id must be a string like "#3"')
@@ -547,4 +556,31 @@ test('pressing an option resolves the item with it, and Claude hears about it on
       '#1 [resolved by user] [decision] ブランチ名 options: feature/foo* | feature/bar → feature/bar',
   ])
   expect(submitted[1]?.context ?? []).toEqual([])
+})
+
+test('options are saved with only their known fields', async ($, on) => {
+  const store = new Map<string, unknown>()
+  standInForEngine(on, { store, sessionId: 's1' })
+
+  await addByClaude($, 'decision', 'ブランチ名', [{ label: 'feature/foo', isRecommended: true, description: '余分' } as any])
+
+  expect(store.get('items:s1')).toMatchObject([{ options: [{ label: 'feature/foo', isRecommended: true }] }])
+  expect((store.get('items:s1') as Item[])[0]?.options?.[0]).not.toHaveProperty('description')
+})
+
+test('a resumed session shows the option buttons of the items it stored', async ($, on) => {
+  const stored = {
+    id: '#1',
+    kind: 'decision',
+    title: 'ブランチ名',
+    options: [{ label: 'feature/foo', isRecommended: true }],
+    status: 'pending',
+    createdAt: 0,
+  }
+  standInForEngine(on, { store: new Map<string, unknown>([['items:s1', [stored]]]), sessionId: 's1' })
+  await startSession($, on)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: 'choose-#1-0', label: '★ feature/foo' } as any)).toBeDefined()
+  await ui.unmount()
 })

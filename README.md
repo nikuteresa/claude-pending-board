@@ -14,7 +14,7 @@ Claude manages the board by itself with `mcp__pending-board__add` / `resolve` / 
 - Dialog: Pending / Resolved tabs. Each item has "Discuss" (inserts a reference into the prompt). A decision that comes with options shows them as buttons (the recommended one is marked ★); press one to answer it. Items without options have "Mark resolved", for when you want to close an item yourself
 - "Answer n pending decisions" button: Claude asks them with AskUserQuestion and resolves them
 - `#n` in a message (full-width `＃ｎ` too) attaches that item to the message as context for Claude
-- An item you resolve in the panel (by choosing an option or with "Mark resolved") is reported to Claude with your next message, along with the option you chose, so Claude does not keep treating it as open
+- An item you resolve in the panel is reported to Claude with your next message (with the option you chose, if you chose one), so Claude does not keep treating it as open
 - Items are stored per session ID and come back with `claude -r`. A new session or `/clear` starts empty, and its ids start again at `#1`; the board does not carry over between sessions (by design)
 
 ## Install
