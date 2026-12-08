@@ -352,7 +352,8 @@ test('the resolve tool on an item the user already resolved says so instead of d
 })
 
 const ADD_DENY =
-  'invalid arguments: kind must be "decision" or "info", title a string, and options an array of { label: string, isRecommended?: boolean } with a non-empty label'
+  'invalid arguments: kind must be "decision" or "info", title a string, and options an array of ' +
+  '2 to 4 { label: string, isRecommended?: boolean } with non-empty, distinct labels'
 
 // tool.call には schema で検証される前の引数が届くので、形の合わない引数は保存せずに断る
 test('the tools deny arguments that do not fit their schema', async ($, on) => {
@@ -376,6 +377,17 @@ test('the tools deny arguments that do not fit their schema', async ($, on) => {
     options: [{ label: ' ' }],
   } as any)
   expect(emptyLabel.deny).toBe(ADD_DENY)
+
+  const addWithOptions = (labels: string[]) =>
+    $.tool.call({
+      tool: 'mcp__pending-board__add',
+      kind: 'decision',
+      title: 'options',
+      options: labels.map(label => ({ label })),
+    } as any)
+  expect((await addWithOptions(['a'])).deny).toBe(ADD_DENY)
+  expect((await addWithOptions(['a', 'b', 'c', 'd', 'e'])).deny).toBe(ADD_DENY)
+  expect((await addWithOptions(['a', 'a'])).deny).toBe(ADD_DENY)
 
   const resolved = await $.tool.call({ tool: 'mcp__pending-board__resolve', id: 3 } as any)
   expect(resolved.deny).toBe('invalid arguments: id must be a string like "#3"')
@@ -552,7 +564,7 @@ test('pressing an option resolves the item with it, and Claude hears about it on
   await $.prompt.submit({ text: 'さらに次へ', wait: false } as any)
 
   expect(submitted[0]?.context).toEqual([
-    'Pending board: ユーザーがパネルで選択肢「feature/bar」を選んで解決した。この決定に沿って進め、resolve し直さないこと: ' +
+    'Pending board: ユーザーがパネルで選択肢「feature/bar」を選んで解決した。この選択に沿って進め、resolve し直さないこと: ' +
       '#1 [resolved by user] [decision] ブランチ名 options: feature/foo* | feature/bar → feature/bar',
   ])
   expect(submitted[1]?.context ?? []).toEqual([])
@@ -562,9 +574,14 @@ test('options are saved with only their known fields', async ($, on) => {
   const store = new Map<string, unknown>()
   standInForEngine(on, { store, sessionId: 's1' })
 
-  await addByClaude($, 'decision', 'ブランチ名', [{ label: 'feature/foo', isRecommended: true, description: '余分' } as any])
+  await addByClaude($, 'decision', 'ブランチ名', [
+    { label: 'feature/foo', isRecommended: true, description: '余分' } as any,
+    { label: 'feature/bar' },
+  ])
 
-  expect(store.get('items:s1')).toMatchObject([{ options: [{ label: 'feature/foo', isRecommended: true }] }])
+  expect(store.get('items:s1')).toMatchObject([
+    { options: [{ label: 'feature/foo', isRecommended: true }, { label: 'feature/bar' }] },
+  ])
   expect((store.get('items:s1') as Item[])[0]?.options?.[0]).not.toHaveProperty('description')
 })
 
@@ -583,4 +600,58 @@ test('a resumed session shows the option buttons of the items it stored', async 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Button', key: 'choose-#1-0', label: '★ feature/foo' } as any)).toBeDefined()
   await ui.unmount()
+})
+
+test('an info item with options shows the option buttons too, and pressing one resolves it', async ($, on) => {
+  standInForEngine(on)
+  const submitted: { context?: readonly string[] }[] = []
+  on('prompt.submit', (_, e) => {
+    submitted.push(e)
+    return { text: e.text }
+  })
+
+  await addByClaude($, 'info', '本番データは触らない', [{ label: '了解' }, { label: '例外あり' }])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'resolve-#1' } as any)).toBeUndefined()
+  await ui.press({ key: 'choose-#1-0' })
+  await ui.unmount()
+
+  await $.prompt.submit({ text: '次へ', wait: false } as any)
+  expect(submitted[0]?.context).toEqual([
+    'Pending board: ユーザーがパネルで選択肢「了解」を選んで解決した。この選択に沿って進め、resolve し直さないこと: ' +
+      '#1 [resolved by user] [info] 本番データは触らない options: 了解 | 例外あり → 了解',
+  ])
+})
+
+test('pressing an option on an item Claude already resolved only says so in a toast', async ($, on) => {
+  standInForEngine(on)
+  const toasts: unknown[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e)
+    return { value: undefined }
+  })
+  const submitted: { context?: readonly string[] }[] = []
+  on('prompt.submit', (_, e) => {
+    submitted.push(e)
+    return { text: e.text }
+  })
+
+  // 押した Button の onPress が走る直前に Claude が解決する。古い表示のまま押した状況を作る
+  on('ui.press', { plugin: 'pending-board', element: 'choose-#1-1' }, async (_, e, next) => {
+    await resolveByClaude($, '#1', 'feature/foo')
+    return next(e)
+  })
+
+  await addByClaude($, 'decision', 'ブランチ名', BRANCH_OPTIONS)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'choose-#1-1' })
+  await ui.unmount()
+
+  expect(toasts).toHaveLength(1)
+  expect(toasts[0]).toMatchObject({ text: '#1 は既に feature/foo で解決済みです' })
+  const listed = await listByClaude($)
+  expect(listed.result).toBe('#1 [resolved] [decision] ブランチ名 options: feature/foo* | feature/bar → feature/foo')
+
+  await $.prompt.submit({ text: '次へ', wait: false } as any)
+  expect(submitted[0]?.context ?? []).toEqual([])
 })

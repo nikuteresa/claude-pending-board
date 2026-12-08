@@ -61,8 +61,16 @@ const isItemOption = (value: unknown): value is ItemOption => {
   const { label, isRecommended } = value as ToolArgs
   return typeof label === 'string' && label.trim() !== '' && isOptionalBoolean(isRecommended)
 }
-const isOptionalOptions = (value: unknown): value is ItemOption[] | undefined =>
-  value === undefined || (Array.isArray(value) && value.every(isItemOption))
+const MIN_OPTIONS = 2
+const MAX_OPTIONS = 4
+// 空配列は「選択肢なし」として受ける。それ以外は 2〜4 個で、label が重ならないこと
+const isOptionalOptions = (value: unknown): value is ItemOption[] | undefined => {
+  if (value === undefined) return true
+  if (!Array.isArray(value) || !value.every(isItemOption)) return false
+  if (value.length === 0) return true
+  const hasUniqueLabels = new Set(value.map(option => option.label)).size === value.length
+  return value.length >= MIN_OPTIONS && value.length <= MAX_OPTIONS && hasUniqueLabels
+}
 
 // tool.call には schema で検証される前の引数が届くので、ここで形を確かめる。合わなければ undefined
 // 空の options は「選択肢なし」と同じなので undefined にそろえ、読む側は options の有無だけを見ればよくする
@@ -77,7 +85,8 @@ const parseAddInput = ({ kind, title, detail, options }: ToolArgs): AddInput | u
       }
     : undefined
 const ADD_DENY =
-  'invalid arguments: kind must be "decision" or "info", title a string, and options an array of { label: string, isRecommended?: boolean } with a non-empty label'
+  'invalid arguments: kind must be "decision" or "info", title a string, and options an array of ' +
+  `${MIN_OPTIONS} to ${MAX_OPTIONS} { label: string, isRecommended?: boolean } with non-empty, distinct labels`
 
 const parseResolveInput = ({ id, resolution }: ToolArgs): ResolveInput | undefined =>
   typeof id === 'string' && isOptionalString(resolution) ? { id, resolution } : undefined
@@ -105,6 +114,8 @@ export const register: Register = (on, options) => {
           options: {
             type: 'array',
             description: t['tool.addOptions'],
+            minItems: MIN_OPTIONS,
+            maxItems: MAX_OPTIONS,
             items: {
               type: 'object',
               properties: {
@@ -329,7 +340,7 @@ export const register: Register = (on, options) => {
                   t,
                   item,
                   onDiscuss: () => discussItem($, t, item, e.surface),
-                  onResolve: resolution => resolveByHand($, item.id, resolution),
+                  onResolve: resolution => resolveByHand($, t, item.id, resolution),
                 })
               )}
             </Box>
@@ -509,8 +520,13 @@ async function resolveItem(
 
 // パネルのボタンでの解決は Claude の目に入らないので、次の送信で伝えるまで印を付けておく
 // resolution があるのは選択肢を押したとき。「解決にする」では決定内容を記録しない
-async function resolveByHand($: Engine, id: string, resolution?: string) {
+async function resolveByHand($: Engine, t: Messages, id: string, resolution?: string) {
   const outcome = await resolveItem($, id, { resolution, by: 'user' })
+  // 表示が古いまま、既に解決された項目の選択肢を押したとき。選んだ内容は記録せず、そのことだけ知らせる
+  if (outcome.kind === 'alreadyResolved' && resolution !== undefined) {
+    $.ui.toast(t['choose.alreadyResolved'](id, outcome.item.resolution))
+    return
+  }
   if (outcome.kind !== 'resolved') return
 
   await update($, items, list => list.map(item => (item.id === id ? { ...item, isUnreported: true } : item)))
