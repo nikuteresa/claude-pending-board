@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Hook, Register, RenderSurface } from 'claude-code'
 
-import type { Item, ItemKind, ResolvedBy, Tab } from '../types'
+import type { Item, ItemKind, ItemOption, ResolvedBy, Tab } from '../types'
 import { MESSAGES, localeFromLanguage, parseLocaleSetting } from './i18n/index'
 import type { Locale, LocaleSetting, Messages } from './i18n/index'
 
@@ -20,7 +20,7 @@ const TOOL = {
 } as const
 
 // Item のフィールドを変えたら shape のタグを上げる。古い形で保存された値を初期値として読み捨てるため。
-// resolvedBy は省略可能なフィールドなので、items-1 で保存された値もそのまま読める
+// resolvedBy と options は省略可能なフィールドなので、items-1 で保存された値もそのまま読める
 const items = atom({ plugin: 'pending-board', key: 'items' } as const, [] as Item[], {
   shape: 'items-1',
 })
@@ -39,11 +39,13 @@ const STYLE = {
   info: { color: 'suggestion', glyph: '●' },
   resolved: { color: 'success', glyph: '✓' },
 } as const
+// 推奨の選択肢に付ける印
+const RECOMMENDED_GLYPH = '★'
 
 // hook が受け取る $ の型。どの event でも同じ engine interface なので session.start から取る
 type Engine = Parameters<Hook<'session.start'>>[0]
 
-type AddInput = { kind: ItemKind; title: string; detail?: string }
+type AddInput = { kind: ItemKind; title: string; detail?: string; options?: ItemOption[] }
 type ResolveInput = { id: string; resolution?: string }
 type ToolArgs = Record<string, unknown>
 
@@ -51,10 +53,40 @@ const ITEM_KINDS = ['decision', 'info'] as const satisfies readonly ItemKind[]
 const isItemKind = (value: unknown): value is ItemKind => ITEM_KINDS.some(kind => kind === value)
 const isOptionalString = (value: unknown): value is string | undefined =>
   value === undefined || typeof value === 'string'
+const isOptionalBoolean = (value: unknown): value is boolean | undefined =>
+  value === undefined || typeof value === 'boolean'
+
+const isItemOption = (value: unknown): value is ItemOption => {
+  if (typeof value !== 'object' || value === null) return false
+  const { label, isRecommended } = value as ToolArgs
+  return typeof label === 'string' && label.trim() !== '' && isOptionalBoolean(isRecommended)
+}
+const MIN_OPTIONS = 2
+const MAX_OPTIONS = 4
+// 空配列は「選択肢なし」として受ける。それ以外は 2〜4 個で、label が重ならないこと
+const isOptionalOptions = (value: unknown): value is ItemOption[] | undefined => {
+  if (value === undefined) return true
+  if (!Array.isArray(value) || !value.every(isItemOption)) return false
+  if (value.length === 0) return true
+  const hasUniqueLabels = new Set(value.map(option => option.label)).size === value.length
+  return value.length >= MIN_OPTIONS && value.length <= MAX_OPTIONS && hasUniqueLabels
+}
 
 // tool.call には schema で検証される前の引数が届くので、ここで形を確かめる。合わなければ undefined
-const parseAddInput = ({ kind, title, detail }: ToolArgs): AddInput | undefined =>
-  isItemKind(kind) && typeof title === 'string' && isOptionalString(detail) ? { kind, title, detail } : undefined
+// 空の options は「選択肢なし」と同じなので undefined にそろえ、読む側は options の有無だけを見ればよくする
+// 選択肢は知っているフィールドだけに作り直し、余分なフィールドを保存しない
+const parseAddInput = ({ kind, title, detail, options }: ToolArgs): AddInput | undefined =>
+  isItemKind(kind) && typeof title === 'string' && isOptionalString(detail) && isOptionalOptions(options)
+    ? {
+        kind,
+        title,
+        detail,
+        options: options?.length ? options.map(({ label, isRecommended }) => ({ label, isRecommended })) : undefined,
+      }
+    : undefined
+const ADD_DENY =
+  'invalid arguments: kind must be "decision" or "info", title a string, and options an array of ' +
+  `${MIN_OPTIONS} to ${MAX_OPTIONS} { label: string, isRecommended?: boolean } with non-empty, distinct labels`
 
 const parseResolveInput = ({ id, resolution }: ToolArgs): ResolveInput | undefined =>
   typeof id === 'string' && isOptionalString(resolution) ? { id, resolution } : undefined
@@ -79,6 +111,20 @@ export const register: Register = (on, options) => {
           kind: { type: 'string', enum: [...ITEM_KINDS] },
           title: { type: 'string', description: t['tool.addTitle'] },
           detail: { type: 'string', description: t['tool.addDetail'] },
+          options: {
+            type: 'array',
+            description: t['tool.addOptions'],
+            minItems: MIN_OPTIONS,
+            maxItems: MAX_OPTIONS,
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string', description: t['tool.addOptionLabel'] },
+                isRecommended: { type: 'boolean', description: t['tool.addOptionRecommended'] },
+              },
+              required: ['label'],
+            },
+          },
         },
         required: ['kind', 'title'],
       },
@@ -115,7 +161,7 @@ export const register: Register = (on, options) => {
   // tool の引数は e に展開されて届く
   on('tool.call', { tool: TOOL.add.matcher }, async ($, e) => {
     const input = parseAddInput(e as unknown as ToolArgs)
-    if (!input) return { deny: 'invalid arguments: kind must be "decision" or "info", and title a string' }
+    if (!input) return { deny: ADD_DENY }
 
     const item = await addItem($, input)
 
@@ -164,7 +210,7 @@ export const register: Register = (on, options) => {
 
     const t = await messagesFor($, localeSetting)
     const notes = [
-      ...manuallyResolved.map(item => t['note.manualResolution'](formatItem(item))),
+      ...manuallyResolved.map(item => manualResolutionNote(t, item)),
       ...mentioned.map(item => t['note.mention'](formatItem(item))),
     ]
 
@@ -289,21 +335,13 @@ export const register: Register = (on, options) => {
                 </Text>
               )}
               {!isResolved && (
-                <Box>
-                  <Button
-                    key={`discuss-${item.id}`}
-                    label={t['pane.discuss']}
-                    plain
-                    onPress={() => discussItem($, t, item, e.surface)}
-                  />
-                  <Text dimColor>  ·  </Text>
-                  <Button
-                    key={`resolve-${item.id}`}
-                    label={t['pane.resolve']}
-                    plain
-                    onPress={() => resolveByHand($, item.id)}
-                  />
-                </Box>
+                renderItemActions({
+                  ui: { Box, Button, Text },
+                  t,
+                  item,
+                  onDiscuss: () => discussItem($, t, item, e.surface),
+                  onResolve: resolution => resolveByHand($, t, item.id, resolution),
+                })
               )}
             </Box>
           )
@@ -312,6 +350,53 @@ export const register: Register = (on, options) => {
     )
   })
 }
+
+type ItemActionsProps = {
+  ui: Pick<ReturnType<Engine['ui']['resolve']>, 'Box' | 'Button' | 'Text'>
+  t: Messages
+  item: Item
+  onDiscuss: () => void
+  /** 選択肢を押したときはその label、「解決にする」のときは引数なしで呼ぶ */
+  onResolve: (resolution?: string) => void
+}
+
+// 未解決の項目の操作行。選択肢があればそれを押して答え、無ければ「解決にする」で閉じる
+// $ は props やオブジェクトに入れられないので、$ を使う操作は呼び出し側がコールバックにして渡す
+function renderItemActions({ ui: { Box, Button, Text }, t, item, onDiscuss, onResolve }: ItemActionsProps) {
+  const discuss = <Button key={`discuss-${item.id}`} label={t['pane.discuss']} plain onPress={onDiscuss} />
+
+  if (!item.options) {
+    return (
+      <Box>
+        {discuss}
+        <Text dimColor>  ·  </Text>
+        <Button
+          key={`resolve-${item.id}`}
+          label={t['pane.resolve']}
+          plain
+          onPress={() => onResolve()}
+        />
+      </Box>
+    )
+  }
+
+  // 答えになる選択肢を先に並べ、「議論する」は最後に置く
+  return (
+    <Box gap={1} flexWrap="wrap">
+      {item.options.map((option, index) => (
+        <Button
+          key={`choose-${item.id}-${index}`}
+          label={optionLabel(option)}
+          variant={option.isRecommended ? 'primary' : 'secondary'}
+          onPress={() => onResolve(option.label)}
+        />
+      ))}
+      {discuss}
+    </Box>
+  )
+}
+
+const optionLabel = ({ label, isRecommended }: ItemOption) => (isRecommended ? `${RECOMMENDED_GLYPH} ${label}` : label)
 
 async function detectLocale($: Engine, setting: LocaleSetting): Promise<Locale> {
   if (setting !== 'auto') return setting
@@ -396,6 +481,7 @@ async function addItem($: Engine, input: AddInput): Promise<Item> {
       kind: input.kind,
       title: input.title,
       detail: input.detail,
+      options: input.options,
       status: 'pending',
       createdAt: now,
     }
@@ -433,8 +519,14 @@ async function resolveItem(
 }
 
 // パネルのボタンでの解決は Claude の目に入らないので、次の送信で伝えるまで印を付けておく
-async function resolveByHand($: Engine, id: string) {
-  const outcome = await resolveItem($, id, { by: 'user' })
+// resolution があるのは選択肢を押したとき。「解決にする」では決定内容を記録しない
+async function resolveByHand($: Engine, t: Messages, id: string, resolution?: string) {
+  const outcome = await resolveItem($, id, { resolution, by: 'user' })
+  // 表示が古いまま、既に解決された項目の選択肢を押したとき。選んだ内容は記録せず、そのことだけ知らせる
+  if (outcome.kind === 'alreadyResolved' && resolution !== undefined) {
+    $.ui.toast(t['choose.alreadyResolved'](id, outcome.item.resolution))
+    return
+  }
   if (outcome.kind !== 'resolved') return
 
   await update($, items, list => list.map(item => (item.id === id ? { ...item, isUnreported: true } : item)))
@@ -462,10 +554,16 @@ function sortForTab(list: readonly Item[], current: Tab): Item[] {
   return [...list].sort((a, b) => decisionsFirst(a) - decisionsFirst(b) || a.createdAt - b.createdAt)
 }
 
-// 解決済みの欄に出す文: ユーザーが解決したならその印だけ、Claude が解決したなら決定内容
+// 次の送信で Claude に伝える手動解決の注記。選択肢を選んだなら、その決定内容も添える
+function manualResolutionNote(t: Messages, item: Item): string {
+  const formatted = formatItem(item)
+  return item.resolution ? t['note.userChoice'](item.resolution, formatted) : t['note.manualResolution'](formatted)
+}
+
+// 解決済みの欄に出す文: ユーザーが選択肢で解決したなら決定内容と印、「解決にする」ならその印だけ、Claude が解決したなら決定内容
 function resolutionLine(item: Item, t: Messages): string {
-  if (item.resolvedBy === 'user') return t['pane.resolvedByUser']
-  return item.resolution ?? ''
+  if (item.resolvedBy !== 'user') return item.resolution ?? ''
+  return item.resolution ? `${item.resolution} ${t['pane.chosenByUser']}` : t['pane.resolvedByUser']
 }
 
 // Claude 向けの行。locale に関わらず同じ形にして、list と #n の注記で読み方を揃える
@@ -473,9 +571,13 @@ function formatItem(item: Item): string {
   const status = item.resolvedBy === 'user' ? `${item.status} by user` : item.status
   const head = `${item.id} [${status}] [${item.kind}] ${item.title}`
   const detail = item.detail ? ` / ${item.detail}` : ''
+  const options = item.options ? ` options: ${item.options.map(formatOption).join(' | ')}` : ''
   const resolution = item.resolution ? ` → ${item.resolution}` : ''
-  return head + detail + resolution
+  return head + detail + options + resolution
 }
+
+// 推奨の選択肢には * を付ける
+const formatOption = ({ label, isRecommended }: ItemOption) => (isRecommended ? `${label}*` : label)
 
 function formatList(list: readonly Item[]): string {
   if (list.length === 0) return '(empty)'
