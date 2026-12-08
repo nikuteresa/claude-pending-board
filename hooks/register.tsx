@@ -39,6 +39,8 @@ const STYLE = {
   info: { color: 'suggestion', glyph: '●' },
   resolved: { color: 'success', glyph: '✓' },
 } as const
+// 推奨の選択肢に付ける印
+const RECOMMENDED_GLYPH = '★'
 
 // hook が受け取る $ の型。どの event でも同じ engine interface なので session.start から取る
 type Engine = Parameters<Hook<'session.start'>>[0]
@@ -51,19 +53,22 @@ const ITEM_KINDS = ['decision', 'info'] as const satisfies readonly ItemKind[]
 const isItemKind = (value: unknown): value is ItemKind => ITEM_KINDS.some(kind => kind === value)
 const isOptionalString = (value: unknown): value is string | undefined =>
   value === undefined || typeof value === 'string'
+const isOptionalBoolean = (value: unknown): value is boolean | undefined =>
+  value === undefined || typeof value === 'boolean'
 
 const isItemOption = (value: unknown): value is ItemOption => {
   if (typeof value !== 'object' || value === null) return false
   const { label, isRecommended } = value as ToolArgs
-  return typeof label === 'string' && (isRecommended === undefined || typeof isRecommended === 'boolean')
+  return typeof label === 'string' && isOptionalBoolean(isRecommended)
 }
 const isOptionalOptions = (value: unknown): value is ItemOption[] | undefined =>
   value === undefined || (Array.isArray(value) && value.every(isItemOption))
 
 // tool.call には schema で検証される前の引数が届くので、ここで形を確かめる。合わなければ undefined
+// 空の options は「選択肢なし」と同じなので undefined にそろえ、読む側は options の有無だけを見ればよくする
 const parseAddInput = ({ kind, title, detail, options }: ToolArgs): AddInput | undefined =>
   isItemKind(kind) && typeof title === 'string' && isOptionalString(detail) && isOptionalOptions(options)
-    ? { kind, title, detail, options }
+    ? { kind, title, detail, options: options?.length ? options : undefined }
     : undefined
 
 const parseResolveInput = ({ id, resolution }: ToolArgs): ResolveInput | undefined =>
@@ -339,10 +344,9 @@ type ItemActionsProps = {
 // 未解決の項目の操作行。選択肢があればそれを押して答え、無ければ「解決にする」で閉じる
 // $ は引数に渡せないので、$ を使う操作は呼び出し側がコールバックにして渡す
 function renderItemActions({ ui: { Box, Button, Text }, t, item, onDiscuss, onResolve }: ItemActionsProps) {
-  const options = item.options ?? []
   const discuss = <Button key={`discuss-${item.id}`} label={t['pane.discuss']} plain onPress={onDiscuss} />
 
-  if (options.length === 0) {
+  if (!item.options) {
     return (
       <Box>
         {discuss}
@@ -357,25 +361,23 @@ function renderItemActions({ ui: { Box, Button, Text }, t, item, onDiscuss, onRe
     )
   }
 
+  // 答えになる選択肢を先に並べ、「議論する」は最後に置く
   return (
-    <Box>
-      {options.map((option, index) => (
-        <Box key={`choose-${item.id}-${index}`} marginRight={1}>
-          <Button
-            key={`choose-${item.id}-${index}`}
-            label={optionLabel(option)}
-            variant={option.isRecommended ? 'primary' : 'secondary'}
-            onPress={() => onResolve(option.label)}
-          />
-        </Box>
+    <Box gap={1}>
+      {item.options.map((option, index) => (
+        <Button
+          key={`choose-${item.id}-${index}`}
+          label={optionLabel(option)}
+          variant={option.isRecommended ? 'primary' : 'secondary'}
+          onPress={() => onResolve(option.label)}
+        />
       ))}
       {discuss}
     </Box>
   )
 }
 
-// 推奨の選択肢には ★ を付ける
-const optionLabel = ({ label, isRecommended }: ItemOption) => (isRecommended ? `★ ${label}` : label)
+const optionLabel = ({ label, isRecommended }: ItemOption) => (isRecommended ? `${RECOMMENDED_GLYPH} ${label}` : label)
 
 async function detectLocale($: Engine, setting: LocaleSetting): Promise<Locale> {
   if (setting !== 'auto') return setting
@@ -460,8 +462,7 @@ async function addItem($: Engine, input: AddInput): Promise<Item> {
       kind: input.kind,
       title: input.title,
       detail: input.detail,
-      // 空配列は「選択肢なし」と同じ扱いなので保存しない
-      options: input.options?.length ? input.options : undefined,
+      options: input.options,
       status: 'pending',
       createdAt: now,
     }
@@ -546,7 +547,7 @@ function formatItem(item: Item): string {
   const status = item.resolvedBy === 'user' ? `${item.status} by user` : item.status
   const head = `${item.id} [${status}] [${item.kind}] ${item.title}`
   const detail = item.detail ? ` / ${item.detail}` : ''
-  const options = item.options?.length ? ` options: ${item.options.map(formatOption).join(' | ')}` : ''
+  const options = item.options ? ` options: ${item.options.map(formatOption).join(' | ')}` : ''
   const resolution = item.resolution ? ` → ${item.resolution}` : ''
   return head + detail + options + resolution
 }

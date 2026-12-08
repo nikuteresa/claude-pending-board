@@ -83,11 +83,12 @@ const runPending = ($: Engine, args: string) =>
   })
 
 // 項目の追加と解決は Claude が tool で行う。テストの下ごしらえもその経路を通す
-const addByClaude = ($: Engine, kind: 'decision' | 'info', title: string) =>
-  $.tool.call({ tool: 'mcp__pending-board__add', kind, title } as any)
-
-const addDecisionWithOptions = ($: Engine, title: string, options: { label: string; isRecommended?: boolean }[]) =>
-  $.tool.call({ tool: 'mcp__pending-board__add', kind: 'decision', title, options } as any)
+const addByClaude = (
+  $: Engine,
+  kind: 'decision' | 'info',
+  title: string,
+  options?: { label: string; isRecommended?: boolean }[],
+) => $.tool.call({ tool: 'mcp__pending-board__add', kind, title, options } as any)
 
 const resolveByClaude = ($: Engine, id: string, resolution?: string) =>
   $.tool.call({ tool: 'mcp__pending-board__resolve', id, resolution } as any)
@@ -496,8 +497,8 @@ const BRANCH_OPTIONS = [{ label: 'feature/foo', isRecommended: true }, { label: 
 test('options given to the add tool show up in the list for Claude, the recommended one starred', async ($, on) => {
   standInForEngine(on)
 
-  await addDecisionWithOptions($, 'ブランチ名', BRANCH_OPTIONS)
-  await addDecisionWithOptions($, 'DB 名', [])
+  await addByClaude($, 'decision', 'ブランチ名', BRANCH_OPTIONS)
+  await addByClaude($, 'decision', 'DB 名', [])
 
   const listed = await listByClaude($)
   expect(listed.result).toBe(
@@ -508,7 +509,7 @@ test('options given to the add tool show up in the list for Claude, the recommen
 test('a decision with options shows a button per option instead of "Mark resolved"', async ($, on) => {
   standInForEngine(on)
 
-  await addDecisionWithOptions($, 'ブランチ名', BRANCH_OPTIONS)
+  await addByClaude($, 'decision', 'ブランチ名', BRANCH_OPTIONS)
   await addByClaude($, 'decision', 'DB 名')
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
@@ -529,7 +530,7 @@ test('pressing an option resolves the item with it, and Claude hears about it on
     return { text: e.text }
   })
 
-  await addDecisionWithOptions($, 'ブランチ名', BRANCH_OPTIONS)
+  await addByClaude($, 'decision', 'ブランチ名', BRANCH_OPTIONS)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'choose-#1-1' })
   expect(await ui.find({ type: 'Text', text: /ブランチ名/ })).toBeUndefined()
