@@ -37,6 +37,8 @@ type StandIn = {
   registeredTools?: { name: string; description: string; inputSchema?: unknown }[]
   /** Claude Code の settings の language。locale: auto はここから決まる */
   language?: string
+  /** $.clock.now が答える前に待つ処理。解決の途中に別の操作を割り込ませるのに使う */
+  waitForClock?: () => Promise<void>
 }
 
 const standInForEngine = (
@@ -48,6 +50,7 @@ const standInForEngine = (
     sessionId = 's1',
     registeredTools = [],
     language = 'japanese',
+    waitForClock = async () => {},
   }: StandIn = {},
 ) => {
   on('settings.read', () => ({ value: { language } }))
@@ -71,7 +74,10 @@ const standInForEngine = (
     return { value: { isPlaced: true } }
   })
   on('ui.panes', () => ({ value: panes }))
-  on('clock.now', () => ({ value: 0 }))
+  on('clock.now', async () => {
+    await waitForClock()
+    return { value: 0 }
+  })
 }
 
 const startSession = async ($: Engine, on: On) => {
@@ -97,6 +103,15 @@ const addByClaude = (
 
 const resolveByClaude = ($: Engine, id: string, resolution?: string) =>
   $.tool.call({ tool: 'mcp__pending-board__resolve', id, resolution } as any)
+
+// テストの好きな時点まで処理を止めておくための Promise
+const createGate = () => {
+  let resolve = () => {}
+  const promise = new Promise<void>(done => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
 
 const listByClaude = ($: Engine) => $.tool.call({ tool: 'mcp__pending-board__list' } as any)
 
@@ -395,7 +410,7 @@ test('the tools deny arguments that do not fit their schema', async ($, on) => {
     tool: 'mcp__pending-board__add',
     kind: 'decision',
     title: 'bad options',
-    options: [{ label: 3 }],
+    options: [{ label: 3 }, { label: 'b' }],
   } as any)
   expect(badOptions.deny).toBe(ADD_DENY)
 
@@ -403,7 +418,7 @@ test('the tools deny arguments that do not fit their schema', async ($, on) => {
     tool: 'mcp__pending-board__add',
     kind: 'decision',
     title: 'empty label',
-    options: [{ label: ' ' }],
+    options: [{ label: ' ' }, { label: 'b' }],
   } as any)
   expect(emptyLabel.deny).toBe(ADD_DENY)
 
@@ -551,6 +566,16 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
 const BRANCH_OPTIONS = [{ label: 'feature/foo', isRecommended: true }, { label: 'feature/bar' }]
 
+test('the add tool tells Claude it can take 2 to 4 options', async ($, on) => {
+  const registered: NonNullable<StandIn['registeredTools']> = []
+  standInForEngine(on, { registeredTools: registered })
+  await startSession($, on)
+
+  expect(registered.find(tool => tool.name === 'add')?.inputSchema).toMatchObject({
+    properties: { options: { type: 'array', minItems: 2, maxItems: 4, items: { required: ['label'] } } },
+  })
+})
+
 test('options given to the add tool show up in the list for Claude, the recommended one starred', async ($, on) => {
   standInForEngine(on)
 
@@ -629,7 +654,7 @@ test('the send button hands all the answers to Claude at once, and goes away onc
   expect(submitted).toHaveLength(1)
   expect(submitted[0]?.text).toBe(
     [
-      'Pending board で次の項目に答えた。その内容に沿って進めて（解決済みなので resolve し直さない）。',
+      'Pending board で次の項目を解決した。「→」の後が答えなので、それに沿って進めて。「→」の無い項目は、決定内容を記録せずに閉じただけ（どれも解決済みなので resolve し直さない）。',
       '#1 [resolved by user] [decision] ブランチ名 options: feature/foo* | feature/bar → feature/bar',
       '#2 [resolved by user] [decision] DB 名',
     ].join('\n'),
@@ -660,6 +685,95 @@ test('the ask button also hands over the answers already chosen in the panel', a
   expect(submitted[0]?.text).toContain('#1 [resolved by user] [decision] ブランチ名')
   expect(submitted[0]?.text).toContain('Pending board の決定待ち #2 を AskUserQuestion で質問して')
   expect(await ui.find({ type: 'Button', key: 'send-answers' } as any)).toBeUndefined()
+  await ui.unmount()
+})
+
+test('an option pressed while Claude is resolving the same item is kept', async ($, on) => {
+  const claudeStarted = createGate()
+  const claudeMayGoOn = createGate()
+  let shouldHold = false
+  standInForEngine(on, {
+    waitForClock: async () => {
+      if (!shouldHold) return
+      shouldHold = false
+      claudeStarted.resolve()
+      await claudeMayGoOn.promise
+    },
+  })
+
+  await addByClaude($, 'decision', 'ブランチ名', BRANCH_OPTIONS)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  shouldHold = true
+  const resolving = resolveByClaude($, '#1', 'feature/foo')
+  await claudeStarted.promise
+  await ui.press({ key: 'choose-#1-1' })
+  claudeMayGoOn.resolve()
+
+  expect((await resolving).result).toStartWith('already resolved, nothing to do: #1 [resolved by user]')
+  expect((await listByClaude($)).result).toEndWith('→ feature/bar')
+  await ui.unmount()
+})
+
+test('a choice is still reported when saving it fails', async ($, on) => {
+  let isDiskFull = false
+  class FillableStore extends Map<string, unknown> {
+    override set(key: string, value: unknown) {
+      if (isDiskFull) throw new Error('disk full')
+      return super.set(key, value)
+    }
+  }
+  const store = new FillableStore()
+  standInForEngine(on, { store })
+  const submitted: { context?: readonly string[] }[] = []
+  on('prompt.submit', (_, e) => {
+    submitted.push(e)
+    return { text: e.text }
+  })
+
+  await addByClaude($, 'decision', 'ブランチ名', BRANCH_OPTIONS)
+  const savedBefore = store.get('items:s1')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  isDiskFull = true
+  await ui.press({ key: 'choose-#1-1' }).catch(() => {})
+  isDiskFull = false
+  expect(store.get('items:s1')).toEqual(savedBefore)
+  await ui.unmount()
+
+  await $.prompt.submit({ text: '次へ', wait: false } as any)
+  expect(submitted[0]?.context?.[0]).toContain('「feature/bar」を選んで解決した')
+})
+
+test('answers waiting to be sent are not sent twice, and stay stored until they arrive', async ($, on) => {
+  const store = new Map<string, unknown>()
+  standInForEngine(on, { store })
+  const sendStarted = createGate()
+  const claudeIsIdle = createGate()
+  const submitted: { text: string; context?: readonly string[] }[] = []
+  on('ui.close', () => ({ value: undefined }))
+  on('prompt.submit', async (_, e) => {
+    submitted.push(e)
+    if (submitted.length === 1) {
+      sendStarted.resolve()
+      await claudeIsIdle.promise
+    }
+    return { text: e.text }
+  })
+  const isStoredUnreported = () => (store.get('items:s1') as Item[])[0]?.isUnreported
+
+  await addByClaude($, 'decision', 'ブランチ名', BRANCH_OPTIONS)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'choose-#1-1' })
+  const sending = ui.press({ key: 'send-answers' })
+  await sendStarted.promise
+
+  expect(await ui.find({ type: 'Button', key: 'send-answers' } as any)).toBeUndefined()
+  await $.prompt.submit({ text: '別の話', wait: false } as any)
+  expect(submitted[1]?.context ?? []).toEqual([])
+  expect(isStoredUnreported()).toBe(true)
+
+  claudeIsIdle.resolve()
+  await sending
+  expect(isStoredUnreported()).toBeUndefined()
   await ui.unmount()
 })
 

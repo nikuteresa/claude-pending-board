@@ -57,7 +57,7 @@ export const en = {
     `Ask me about the pending decisions ${ids} on the Pending board with AskUserQuestion ` +
     `(up to ${batchSize} per call; use an item's options as the choices if it has them, otherwise draw them from the conversation). ` +
     'Resolve each answered item with its resolution.',
-  'answers.request': 'I answered these items on the Pending board. Go on with my answers (they are already resolved, so do not resolve them again).',
+  'answers.request': 'I resolved these items on the Pending board. The text after "→" is my answer; go on with it. Items without "→" were closed with no decision recorded (all are already resolved, so do not resolve them again).',
 
   'discuss.reference': (item: Item) => `About ${item.id} "${item.title}": `,
   'discuss.copied': (id: string) => `Copied a reference to ${id}`,

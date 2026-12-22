@@ -41,7 +41,9 @@ const STYLE = {
 } as const
 // 推奨の選択肢に付ける印
 const RECOMMENDED_GLYPH = '★'
-// 選択肢の文字色。地の文とも互いにも見分けられるようにする
+// 回答を送るボタンの緑。テーマの success は色覚対応テーマで青になり、選択肢と紛れるので直接指定する
+const SEND_COLOR = '#16a34a'
+// 選択肢の文字色。地の文に埋もれず、推奨がひと目で分かるように分ける
 const OPTION_COLOR = { recommended: 'warning', other: 'suggestion' } as const
 
 // hook が受け取る $ の型。どの event でも同じ engine interface なので session.start から取る
@@ -219,7 +221,8 @@ export const register: Register = (on, options) => {
 
     const result = await next({ ...e, context: [...(e.context ?? []), ...notes] })
     if (manuallyResolved.length > 0 && !('drop' in result)) {
-      await markReported($, manuallyResolved.map(item => item.id))
+      await setUnreported($, manuallyResolved.map(item => item.id), false)
+      await persistItems($)
     }
     return result
   })
@@ -277,6 +280,7 @@ export const register: Register = (on, options) => {
 
     const pendingDecisionCount = all.filter(item => item.status === 'pending' && item.kind === 'decision').length
     const unreportedCount = all.filter(item => item.isUnreported).length
+    const sendLabel = `${STYLE.resolved.glyph} ${t['pane.sendAnswers'](unreportedCount)}`
 
     const emptyMessage =
       current === 'pending' ? (
@@ -300,10 +304,11 @@ export const register: Register = (on, options) => {
           <Box marginTop={1}>
             <Button
               key="send-answers"
-              label={`${STYLE.resolved.glyph} ${t['pane.sendAnswers'](unreportedCount)}`}
-              variant="primary"
+              label={sendLabel}
               onPress={() => submitWithAnswers($, t)}
-            />
+            >
+              <Text color={SEND_COLOR} bold>{sendLabel}</Text>
+            </Button>
           </Box>
         )}
         {current === 'pending' && pendingDecisionCount > 0 && (
@@ -452,7 +457,8 @@ async function discussItem($: Engine, t: Messages, item: Item, surface: RenderSu
   $.ui.toast(t['discuss.copied'](item.id))
 }
 
-// 決定待ちを AskUserQuestion で聞くよう、ユーザー自身の依頼として Claude に送る。選択肢は会話の文脈を持つ Claude が作る
+// 決定待ちを AskUserQuestion で聞くよう、ユーザー自身の依頼として Claude に送る
+// options の無い項目の選択肢は、会話の文脈を持つ Claude に作らせる
 async function askPendingDecisions($: Engine, t: Messages) {
   const decisions = (await read($, items)).filter(item => item.status === 'pending' && item.kind === 'decision')
   if (decisions.length === 0) return
@@ -462,16 +468,26 @@ async function askPendingDecisions($: Engine, t: Messages) {
 }
 
 // パネルを閉じ、まだ伝えていない回答に request を続けて Claude に送る。request が無ければ回答だけを送る
-// 自分の送信には自分の prompt.submit の hook が掛からないので、回答は context ではなく本文に書き、印もここで外す
+// 自分の送信には自分の prompt.submit の hook が掛からないので、回答は context ではなく本文に書く
 async function submitWithAnswers($: Engine, t: Messages, request?: string) {
   const answered = (await read($, items)).filter(item => item.isUnreported)
   const lines = answered.length > 0 ? [t['answers.request'], ...answered.map(formatItem)] : []
   if (request) lines.push(request)
   if (lines.length === 0) return
 
-  await $.ui.close({ id: PANE })
-  const result = await $.prompt.submit({ text: lines.join('\n'), asUser: true })
-  if (answered.length > 0 && !('drop' in result)) await markReported($, answered.map(item => item.id))
+  // 送信は Claude の手が空くまで待つことがある。その間に同じ回答を重ねて送らないよう先に印を外し、届かなければ戻す
+  // 待つ間に session が終わっても再開後に伝えられるよう、印を外した状態は届いてから保存する
+  const ids = answered.map(item => item.id)
+  await setUnreported($, ids, false)
+  let isDelivered = false
+  try {
+    await $.ui.close({ id: PANE })
+    const result = await $.prompt.submit({ text: lines.join('\n'), asUser: true })
+    isDelivered = !('drop' in result)
+  } finally {
+    if (!isDelivered) await setUnreported($, ids, true)
+    await persistItems($)
+  }
 }
 
 function findMentionedItems(all: readonly Item[], text: string): Item[] {
@@ -529,53 +545,54 @@ async function resolveItem(
   id: string,
   { resolution, by }: { resolution?: string; by: ResolvedBy },
 ): Promise<ResolveOutcome> {
-  const target = (await read($, items)).find(item => item.id === id)
-  if (!target) return { kind: 'notFound' }
-  if (target.status === 'resolved') return { kind: 'alreadyResolved', item: target }
-
   const now = await $.clock.now()
-  await update($, items, list =>
-    list.map(item =>
-      item.id === id
-        ? {
-            ...item,
-            status: 'resolved' as const,
-            resolution: resolution ?? item.resolution,
-            resolvedAt: now,
-            resolvedBy: by,
-          }
-        : item,
-    ),
-  )
-  await persistItems($)
-  return { kind: 'resolved' }
+  let outcome = { kind: 'notFound' } as ResolveOutcome
+  // パネルと Claude がほぼ同時に解決しても先の決定を上書きしないよう、状態の確認と変更を 1 回の update で行う
+  await update($, items, list => {
+    const target = list.find(item => item.id === id)
+    if (!target) {
+      outcome = { kind: 'notFound' }
+      return list
+    }
+    if (target.status === 'resolved') {
+      outcome = { kind: 'alreadyResolved', item: target }
+      return list
+    }
+
+    outcome = { kind: 'resolved' }
+    const resolved: Item = {
+      ...target,
+      status: 'resolved',
+      resolution: resolution ?? target.resolution,
+      resolvedAt: now,
+      resolvedBy: by,
+      // パネルでの解決は Claude の目に入らないので、伝えるまで印を付けておく
+      ...(by === 'user' && { isUnreported: true }),
+    }
+    return list.map(item => (item === target ? resolved : item))
+  })
+  if (outcome.kind === 'resolved') await persistItems($)
+  return outcome
 }
 
-// パネルのボタンでの解決は Claude の目に入らないので、次の送信で伝えるまで印を付けておく
 // resolution があるのは選択肢を押したとき。「解決にする」では決定内容を記録しない
 async function resolveByHand($: Engine, t: Messages, id: string, resolution?: string) {
   const outcome = await resolveItem($, id, { resolution, by: 'user' })
   // 表示が古いまま、既に解決された項目の選択肢を押したとき。選んだ内容は記録せず、そのことだけ知らせる
   if (outcome.kind === 'alreadyResolved' && resolution !== undefined) {
     $.ui.toast(t['choose.alreadyResolved'](id, outcome.item.resolution))
-    return
   }
-  if (outcome.kind !== 'resolved') return
-
-  await update($, items, list => list.map(item => (item.id === id ? { ...item, isUnreported: true } : item)))
-  await persistItems($)
 }
 
-// Claude に伝えた手動解決の印を外す
-async function markReported($: Engine, ids: readonly string[]) {
+// Claude にまだ伝えていない印を付け外しする。保存は呼び出し側が persistItems で行う
+async function setUnreported($: Engine, ids: readonly string[], isUnreported: boolean) {
   await update($, items, list =>
     list.map(item => {
       if (!ids.includes(item.id)) return item
-      const { isUnreported: _, ...reported } = item
-      return reported
+      const { isUnreported: _, ...rest } = item
+      return isUnreported ? { ...rest, isUnreported } : rest
     }),
   )
-  await persistItems($)
 }
 
 // pending は決定待ちを先に（同種は古い順）、resolved は新しく解決したものを先に並べる

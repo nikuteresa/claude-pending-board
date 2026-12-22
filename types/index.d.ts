@@ -17,7 +17,7 @@ export type Item = {
   /** 選択肢（decision と info のどちらにも付けられる）。省略可能なので、この項目が入る前に保存された値もそのまま読める */
   options?: ItemOption[]
   status: ItemStatus
-  /** decision を解決したときの決定内容 */
+  /** 決定内容。選択肢で答えた info にも入る。「解決にする」で閉じた項目には無い */
   resolution?: string
   createdAt: number
   resolvedAt?: number
