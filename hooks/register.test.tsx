@@ -606,6 +606,55 @@ test('pressing an option resolves the item with it, and Claude hears about it on
   expect(submitted[1]?.context ?? []).toEqual([])
 })
 
+test('the send button hands all the answers to Claude at once, and goes away once they are sent', async ($, on) => {
+  standInForEngine(on)
+  const submitted: { text: string; context?: readonly string[] }[] = []
+  on('ui.close', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => {
+    submitted.push(e)
+    return { text: e.text }
+  })
+
+  await addByClaude($, 'decision', 'ブランチ名', BRANCH_OPTIONS)
+  await addByClaude($, 'decision', 'DB 名')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', key: 'send-answers' } as any)).toBeUndefined()
+
+  await ui.press({ key: 'choose-#1-1' })
+  await ui.press({ key: 'resolve-#2' })
+  expect(submitted).toHaveLength(0)
+  expect(await ui.find({ type: 'Button', key: 'send-answers', label: '✓ 回答 2 件を送る' } as any)).toBeDefined()
+
+  await ui.press({ key: 'send-answers' })
+  expect(submitted).toHaveLength(1)
+  expect(submitted[0]?.text).toBe(
+    [
+      'Pending board で次の項目に答えた。その内容に沿って進めて（解決済みなので resolve し直さない）。',
+      '#1 [resolved by user] [decision] ブランチ名 options: feature/foo* | feature/bar → feature/bar',
+      '#2 [resolved by user] [decision] DB 名',
+    ].join('\n'),
+  )
+  expect(await ui.find({ type: 'Button', key: 'send-answers' } as any)).toBeUndefined()
+  await ui.unmount()
+
+  await $.prompt.submit({ text: '次へ', wait: false } as any)
+  expect(submitted[1]?.context ?? []).toEqual([])
+})
+
+test('answers whose send was dropped can be sent again', async ($, on) => {
+  standInForEngine(on)
+  on('ui.close', () => ({ value: undefined }))
+  on('prompt.submit', () => ({ drop: 'blocked' }))
+
+  await addByClaude($, 'decision', 'ブランチ名', BRANCH_OPTIONS)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'choose-#1-0' })
+  await ui.press({ key: 'send-answers' })
+
+  expect(await ui.find({ type: 'Button', key: 'send-answers' } as any)).toBeDefined()
+  await ui.unmount()
+})
+
 test('options are saved with only their known fields', async ($, on) => {
   const store = new Map<string, unknown>()
   standInForEngine(on, { store, sessionId: 's1' })

@@ -15,6 +15,7 @@ export const ja: Messages = {
   'pane.emptyResolved': 'まだ解決した項目はありません',
   'pane.discuss': '議論する',
   'pane.resolve': '解決にする',
+  'pane.sendAnswers': count => `回答 ${count} 件を送る`,
   'pane.resolvedByUser': '[ユーザーが解決]',
   'pane.chosenByUser': '[ユーザーが選択]',
 
@@ -53,6 +54,7 @@ export const ja: Messages = {
   'ask.request': (ids, batchSize) =>
     `Pending board の決定待ち ${ids} を AskUserQuestion で質問して（1 回 ${batchSize} 件まで、選択肢は項目に options があればそれを使い、無ければ会話の文脈から作る）。` +
     '答えが出た項目は resolution を付けて resolve して。',
+  'answers.request': 'Pending board で次の項目に答えた。その内容に沿って進めて（解決済みなので resolve し直さない）。',
 
   'discuss.reference': item => `${item.id}「${item.title}」について、`,
   'discuss.copied': id => `${id} への参照をコピーしました`,

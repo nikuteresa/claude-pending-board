@@ -16,6 +16,7 @@ export const en = {
   'pane.emptyResolved': 'No resolved items yet',
   'pane.discuss': 'Discuss',
   'pane.resolve': 'Mark resolved',
+  'pane.sendAnswers': (count: number) => `Send ${count} ${count === 1 ? 'answer' : 'answers'}`,
   'pane.resolvedByUser': '[resolved by user]',
   'pane.chosenByUser': '[chosen by user]',
 
@@ -56,6 +57,7 @@ export const en = {
     `Ask me about the pending decisions ${ids} on the Pending board with AskUserQuestion ` +
     `(up to ${batchSize} per call; use an item's options as the choices if it has them, otherwise draw them from the conversation). ` +
     'Resolve each answered item with its resolution.',
+  'answers.request': 'I answered these items on the Pending board. Go on with my answers (they are already resolved, so do not resolve them again).',
 
   'discuss.reference': (item: Item) => `About ${item.id} "${item.title}": `,
   'discuss.copied': (id: string) => `Copied a reference to ${id}`,

@@ -41,6 +41,7 @@ const STYLE = {
 } as const
 // 推奨の選択肢に付ける印
 const RECOMMENDED_GLYPH = '★'
+const OPTION_COLOR = 'suggestion'
 
 // hook が受け取る $ の型。どの event でも同じ engine interface なので session.start から取る
 type Engine = Parameters<Hook<'session.start'>>[0]
@@ -274,6 +275,7 @@ export const register: Register = (on, options) => {
     )
 
     const pendingDecisionCount = all.filter(item => item.status === 'pending' && item.kind === 'decision').length
+    const unreportedCount = all.filter(item => item.isUnreported).length
 
     const emptyMessage =
       current === 'pending' ? (
@@ -293,6 +295,16 @@ export const register: Register = (on, options) => {
           <Text> </Text>
           <Button key="close" label={t['pane.close']} role="dismiss" onPress={() => $.ui.close({ id: PANE })} />
         </Box>
+        {unreportedCount > 0 && (
+          <Box marginTop={1}>
+            <Button
+              key="send-answers"
+              label={`${STYLE.resolved.glyph} ${t['pane.sendAnswers'](unreportedCount)}`}
+              variant="primary"
+              onPress={() => sendAnswers($, t)}
+            />
+          </Box>
+        )}
         {current === 'pending' && pendingDecisionCount > 0 && (
           <Box marginTop={1}>
             <Button
@@ -390,7 +402,10 @@ function renderItemActions({ ui: { Box, Button, Text }, t, item, onDiscuss, onRe
           label={optionLabel(option)}
           variant={option.isRecommended ? 'primary' : 'secondary'}
           onPress={() => onResolve(option.label)}
-        />
+        >
+          {/* 推奨は primary の色に任せる。ほかは地の文と同じ色になるので、押せると分かるよう色を付ける */}
+          {option.isRecommended ? optionLabel(option) : <Text color={OPTION_COLOR}>{optionLabel(option)}</Text>}
+        </Button>
       ))}
       {discuss}
     </Box>
@@ -446,6 +461,18 @@ async function askPendingDecisions($: Engine, t: Messages) {
   const ids = decisions.map(item => item.id).join(', ')
   await $.ui.close({ id: PANE })
   await $.prompt.submit({ text: t['ask.request'](ids, ASK_BATCH_SIZE), asUser: true })
+}
+
+// パネルでの回答をすぐ Claude に渡す。自分の送信には自分の prompt.submit の hook が掛からないので、
+// 回答は context ではなく本文に書き、印もここで外す
+async function sendAnswers($: Engine, t: Messages) {
+  const answered = (await read($, items)).filter(item => item.isUnreported)
+  if (answered.length === 0) return
+
+  await $.ui.close({ id: PANE })
+  const text = [t['answers.request'], ...answered.map(formatItem)].join('\n')
+  const result = await $.prompt.submit({ text, asUser: true })
+  if (!('drop' in result)) await markReported($, answered.map(item => item.id))
 }
 
 function findMentionedItems(all: readonly Item[], text: string): Item[] {
