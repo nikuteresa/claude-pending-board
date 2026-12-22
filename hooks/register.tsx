@@ -63,13 +63,14 @@ const isItemOption = (value: unknown): value is ItemOption => {
 }
 const MIN_OPTIONS = 2
 const MAX_OPTIONS = 4
-// 空配列は「選択肢なし」として受ける。それ以外は 2〜4 個で、label が重ならないこと
+// 空配列は「選択肢なし」として受ける。それ以外は 2〜4 個で、label が（前後の空白を除いて）重ならず、推奨は 1 つまで
 const isOptionalOptions = (value: unknown): value is ItemOption[] | undefined => {
   if (value === undefined) return true
   if (!Array.isArray(value) || !value.every(isItemOption)) return false
   if (value.length === 0) return true
-  const hasUniqueLabels = new Set(value.map(option => option.label)).size === value.length
-  return value.length >= MIN_OPTIONS && value.length <= MAX_OPTIONS && hasUniqueLabels
+  const hasUniqueLabels = new Set(value.map(option => option.label.trim())).size === value.length
+  const hasAtMostOneRecommended = value.filter(option => option.isRecommended).length <= 1
+  return value.length >= MIN_OPTIONS && value.length <= MAX_OPTIONS && hasUniqueLabels && hasAtMostOneRecommended
 }
 
 // tool.call には schema で検証される前の引数が届くので、ここで形を確かめる。合わなければ undefined
@@ -86,7 +87,7 @@ const parseAddInput = ({ kind, title, detail, options }: ToolArgs): AddInput | u
     : undefined
 const ADD_DENY =
   'invalid arguments: kind must be "decision" or "info", title a string, and options an array of ' +
-  `${MIN_OPTIONS} to ${MAX_OPTIONS} { label: string, isRecommended?: boolean } with non-empty, distinct labels`
+  `${MIN_OPTIONS} to ${MAX_OPTIONS} { label: string, isRecommended?: boolean } with non-empty, distinct labels and at most one recommended`
 
 const parseResolveInput = ({ id, resolution }: ToolArgs): ResolveInput | undefined =>
   typeof id === 'string' && isOptionalString(resolution) ? { id, resolution } : undefined

@@ -382,7 +382,7 @@ test('the resolve tool on an item the user already resolved says so instead of d
 
 const ADD_DENY =
   'invalid arguments: kind must be "decision" or "info", title a string, and options an array of ' +
-  '2 to 4 { label: string, isRecommended?: boolean } with non-empty, distinct labels'
+  '2 to 4 { label: string, isRecommended?: boolean } with non-empty, distinct labels and at most one recommended'
 
 // tool.call には schema で検証される前の引数が届くので、形の合わない引数は保存せずに断る
 test('the tools deny arguments that do not fit their schema', async ($, on) => {
@@ -417,6 +417,13 @@ test('the tools deny arguments that do not fit their schema', async ($, on) => {
   expect((await addWithOptions(['a'])).deny).toBe(ADD_DENY)
   expect((await addWithOptions(['a', 'b', 'c', 'd', 'e'])).deny).toBe(ADD_DENY)
   expect((await addWithOptions(['a', 'a'])).deny).toBe(ADD_DENY)
+  expect((await addWithOptions(['a', 'a '])).deny).toBe(ADD_DENY)
+
+  const twoRecommended = await addByClaude($, 'decision', 'two recommended', [
+    { label: 'a', isRecommended: true },
+    { label: 'b', isRecommended: true },
+  ])
+  expect(twoRecommended.deny).toBe(ADD_DENY)
 
   const resolved = await $.tool.call({ tool: 'mcp__pending-board__resolve', id: 3 } as any)
   expect(resolved.deny).toBe('invalid arguments: id must be a string like "#3"')
