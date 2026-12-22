@@ -41,7 +41,8 @@ const STYLE = {
 } as const
 // 推奨の選択肢に付ける印
 const RECOMMENDED_GLYPH = '★'
-const OPTION_COLOR = 'suggestion'
+// 選択肢の文字色。地の文とも互いにも見分けられるようにする
+const OPTION_COLOR = { recommended: 'warning', other: 'suggestion' } as const
 
 // hook が受け取る $ の型。どの event でも同じ engine interface なので session.start から取る
 type Engine = Parameters<Hook<'session.start'>>[0]
@@ -400,11 +401,9 @@ function renderItemActions({ ui: { Box, Button, Text }, t, item, onDiscuss, onRe
         <Button
           key={`choose-${item.id}-${index}`}
           label={optionLabel(option)}
-          variant={option.isRecommended ? 'primary' : 'secondary'}
           onPress={() => onResolve(option.label)}
         >
-          {/* 推奨は primary の色に任せる。ほかは地の文と同じ色になるので、押せると分かるよう色を付ける */}
-          {option.isRecommended ? optionLabel(option) : <Text color={OPTION_COLOR}>{optionLabel(option)}</Text>}
+          <Text color={option.isRecommended ? OPTION_COLOR.recommended : OPTION_COLOR.other}>{optionLabel(option)}</Text>
         </Button>
       ))}
       {discuss}
