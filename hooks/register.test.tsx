@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import type { On } from 'claude-code'
+import type { On, UiPane } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 
 import type { Item } from '../types'
@@ -28,6 +28,8 @@ const BAND = {
 type StandIn = {
   /** $.ui.open に渡された引数が溜まる */
   opened?: unknown[]
+  /** $.ui.panes が返す、開いている pane */
+  panes?: UiPane[]
   /** session をまたいで残る保存先の代役 */
   store?: Map<string, unknown>
   sessionId?: string
@@ -41,6 +43,7 @@ const standInForEngine = (
   on: On,
   {
     opened = [],
+    panes = [],
     store = new Map<string, unknown>(),
     sessionId = 's1',
     registeredTools = [],
@@ -67,6 +70,7 @@ const standInForEngine = (
     opened.push(e)
     return { value: { isPlaced: true } }
   })
+  on('ui.panes', () => ({ value: panes }))
   on('clock.now', () => ({ value: 0 }))
 }
 
@@ -169,7 +173,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await band.find({ type: 'Text', text: /情報/ }))?.text).toBe('● 情報 1')
     expect(opened).toHaveLength(0)
 
-    await band.press({ key: 'open-board' })
+    await band.press({ key: 'toggle-board' })
     expect(opened).toHaveLength(1)
     expect(opened[0]).toMatchObject({ id: 'pending-board', focus: true, closeOnEscape: true })
 
@@ -187,6 +191,31 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect((await band.find({ type: 'Text', text: /未決/ }))?.text).toBe('✓ 未決なし')
     await band.unmount()
   })
+}
+
+for (const { state, isShown, expected } of [
+  { state: 'shown', isShown: true, expected: { opened: 0, closed: 1 } },
+  { state: 'behind another pane', isShown: false, expected: { opened: 1, closed: 0 } },
+]) {
+  for (const title of [undefined, 'ブランチ名']) {
+    test(`pressing the band while the board is ${state} (${title ? 'one item' : 'nothing'} pending)`, async ($, on) => {
+      const opened: unknown[] = []
+      const closed: unknown[] = []
+      const board = { id: 'pending-board', title: 'Pending board', isShown, isFocused: false, isPlaced: true }
+      standInForEngine(on, { opened, panes: [board] })
+      on('ui.close', (_, e) => {
+        closed.push(e)
+        return { value: undefined }
+      })
+
+      if (title) await addByClaude($, 'decision', title)
+      const band = await $.ui.mount({ ...BAND, surface: 'desktop' } as any)
+      await band.press({ key: 'toggle-board' })
+      await band.unmount()
+
+      expect({ opened: opened.length, closed: closed.length }).toEqual(expected)
+    })
+  }
 }
 
 test('discuss closes the board and inserts a reference to the item into the prompt', async ($, on) => {

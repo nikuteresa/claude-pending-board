@@ -10,7 +10,7 @@ Claude manages the board by itself with `mcp__pending-board__add` / `resolve` / 
 
 ![Resolved tab: Claude resolves an item and records the decision](docs/images/resolved-tab.png)
 
-- Band: always shows `◆ Decisions n  ● Info n`. Press it, or run `/pending`, to open the dialog
+- Band: always shows `◆ Decisions n  ● Info n`. Press it to open or close the dialog; `/pending` opens it too
 - Dialog: Pending / Resolved tabs. Each item has "Discuss" (inserts a reference into the prompt). An item (decision or info) that comes with options shows them as buttons (the recommended one is marked ★); press one to answer it. Items without options have "Mark resolved", for when you want to close an item yourself
 - "Answer n pending decisions" button: Claude asks them with AskUserQuestion and resolves them
 - `#n` in a message (full-width `＃ｎ` too) attaches that item to the message as context for Claude

@@ -6,7 +6,7 @@ export const ja: Messages = {
 
   'band.decisions': count => `決定待ち ${count}`,
   'band.infos': count => `情報 ${count}`,
-  'band.open': '▸ 開く',
+  'band.toggle': '▸ 開閉',
   'band.nothingPending': '未決なし',
 
   'pane.close': '閉じる (Esc)',

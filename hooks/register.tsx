@@ -221,7 +221,7 @@ export const register: Register = (on, options) => {
     return result
   })
 
-  // プロンプト上の帯に pending の件数を出し続ける。押すとモーダルが開く
+  // プロンプト上の帯に pending の件数を出し続ける。押すとモーダルを開閉する
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
 
@@ -233,7 +233,7 @@ export const register: Register = (on, options) => {
 
     if (pending.length === 0) {
       return (
-        <Button key="open-board" plain onPress={() => openModal($)}>
+        <Button key="toggle-board" plain onPress={() => toggleModal($)}>
           <Text color={STYLE.resolved.color}>
             {STYLE.resolved.glyph} {t['band.nothingPending']}
           </Text>
@@ -242,7 +242,7 @@ export const register: Register = (on, options) => {
     }
 
     return (
-      <Button key="open-board" plain onPress={() => openModal($)}>
+      <Button key="toggle-board" plain onPress={() => toggleModal($)}>
         <Text color={STYLE.decision.color} bold={decisionCount > 0} dimColor={decisionCount === 0}>
           {STYLE.decision.glyph} {t['band.decisions'](decisionCount)}
         </Text>
@@ -250,7 +250,7 @@ export const register: Register = (on, options) => {
         <Text color={STYLE.info.color} dimColor={infoCount === 0}>
           {STYLE.info.glyph} {t['band.infos'](infoCount)}
         </Text>
-        <Text dimColor>  {t['band.open']}</Text>
+        <Text dimColor>  {t['band.toggle']}</Text>
       </Button>
     )
   })
@@ -418,6 +418,12 @@ async function openModal($: Engine) {
     holdToasts: true,
     rows: MODAL_ROWS,
   })
+}
+
+// 別の pane の裏に隠れているときは、閉じずに前面へ出す
+async function toggleModal($: Engine) {
+  const isShown = (await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)
+  await (isShown ? $.ui.close({ id: PANE }) : openModal($))
 }
 
 // モーダルを閉じて、入力欄のカーソル位置に項目への参照を差し込む。入らなければクリップボードへ

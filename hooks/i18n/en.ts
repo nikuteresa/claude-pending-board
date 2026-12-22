@@ -7,7 +7,7 @@ export const en = {
 
   'band.decisions': (count: number) => `Decisions ${count}`,
   'band.infos': (count: number) => `Info ${count}`,
-  'band.open': '▸ Open',
+  'band.toggle': '▸ Open/close',
   'band.nothingPending': 'Nothing pending',
 
   'pane.close': 'Close (Esc)',
