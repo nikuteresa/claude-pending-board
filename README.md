@@ -6,13 +6,13 @@ A Claude Code mod that keeps the things you need to decide, and the information 
 
 Claude manages the board by itself with `mcp__pending-board__add` / `resolve` / `list`: it adds items as they come up and resolves them when they are settled (when you answer a decision, Claude marks it resolved with the decision recorded). You do not have to keep the board up to date by hand.
 
-![Pending tab: open decisions collected next to the conversation](docs/images/pending-tab.png)
+![Pending tab: open decisions next to the conversation, each with its options as buttons](docs/images/pending-tab.png)
 
-![Resolved tab: Claude resolves an item and records the decision](docs/images/resolved-tab.png)
+![Resolved tab: the options the user chose are recorded as the decisions](docs/images/resolved-tab.png)
 
 - Band: always shows `◆ Decisions n  ● Info n`. Press it to open or close the dialog; `/pending` opens it too
 - Dialog: Pending / Resolved tabs. Each item has "Discuss" (inserts a reference into the prompt). An item (decision or info) that comes with options shows them as buttons (the recommended one is marked ★); press one to answer it. Items without options have "Mark resolved", for when you want to close an item yourself
-- "Answer n pending decisions" button: Claude asks them with AskUserQuestion and resolves them
+- "Answer n pending decisions" button: Claude asks them with AskUserQuestion and resolves them. Answers you already chose in the panel are sent along
 - `#n` in a message (full-width `＃ｎ` too) attaches that item to the message as context for Claude
 - An item you resolve in the panel is reported to Claude with your next message (with the option you chose, if you chose one), so Claude does not keep treating it as open. To have Claude go on right away, press "Send n answers", which appears once you have resolved something
 - Items are stored per session ID and come back with `claude -r`. A new session or `/clear` starts empty, and its ids start again at `#1`; the board does not carry over between sessions (by design)
