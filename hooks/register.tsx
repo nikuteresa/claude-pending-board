@@ -301,7 +301,7 @@ export const register: Register = (on, options) => {
               key="send-answers"
               label={`${STYLE.resolved.glyph} ${t['pane.sendAnswers'](unreportedCount)}`}
               variant="primary"
-              onPress={() => sendAnswers($, t)}
+              onPress={() => submitWithAnswers($, t)}
             />
           </Box>
         )}
@@ -459,20 +459,20 @@ async function askPendingDecisions($: Engine, t: Messages) {
   if (decisions.length === 0) return
 
   const ids = decisions.map(item => item.id).join(', ')
-  await $.ui.close({ id: PANE })
-  await $.prompt.submit({ text: t['ask.request'](ids, ASK_BATCH_SIZE), asUser: true })
+  await submitWithAnswers($, t, t['ask.request'](ids, ASK_BATCH_SIZE))
 }
 
-// パネルでの回答をすぐ Claude に渡す。自分の送信には自分の prompt.submit の hook が掛からないので、
-// 回答は context ではなく本文に書き、印もここで外す
-async function sendAnswers($: Engine, t: Messages) {
+// パネルを閉じ、まだ伝えていない回答に request を続けて Claude に送る。request が無ければ回答だけを送る
+// 自分の送信には自分の prompt.submit の hook が掛からないので、回答は context ではなく本文に書き、印もここで外す
+async function submitWithAnswers($: Engine, t: Messages, request?: string) {
   const answered = (await read($, items)).filter(item => item.isUnreported)
-  if (answered.length === 0) return
+  const lines = answered.length > 0 ? [t['answers.request'], ...answered.map(formatItem)] : []
+  if (request) lines.push(request)
+  if (lines.length === 0) return
 
   await $.ui.close({ id: PANE })
-  const text = [t['answers.request'], ...answered.map(formatItem)].join('\n')
-  const result = await $.prompt.submit({ text, asUser: true })
-  if (!('drop' in result)) await markReported($, answered.map(item => item.id))
+  const result = await $.prompt.submit({ text: lines.join('\n'), asUser: true })
+  if (answered.length > 0 && !('drop' in result)) await markReported($, answered.map(item => item.id))
 }
 
 function findMentionedItems(all: readonly Item[], text: string): Item[] {

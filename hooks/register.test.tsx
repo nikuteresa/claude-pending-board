@@ -641,6 +641,28 @@ test('the send button hands all the answers to Claude at once, and goes away onc
   expect(submitted[1]?.context ?? []).toEqual([])
 })
 
+test('the ask button also hands over the answers already chosen in the panel', async ($, on) => {
+  standInForEngine(on)
+  const submitted: { text: string }[] = []
+  on('ui.close', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => {
+    submitted.push(e)
+    return { text: e.text }
+  })
+
+  await addByClaude($, 'decision', 'ブランチ名', BRANCH_OPTIONS)
+  await addByClaude($, 'decision', 'DB 名')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'choose-#1-1' })
+  await ui.press({ key: 'ask' })
+
+  expect(submitted).toHaveLength(1)
+  expect(submitted[0]?.text).toContain('#1 [resolved by user] [decision] ブランチ名')
+  expect(submitted[0]?.text).toContain('Pending board の決定待ち #2 を AskUserQuestion で質問して')
+  expect(await ui.find({ type: 'Button', key: 'send-answers' } as any)).toBeUndefined()
+  await ui.unmount()
+})
+
 test('answers whose send was dropped can be sent again', async ($, on) => {
   standInForEngine(on)
   on('ui.close', () => ({ value: undefined }))
